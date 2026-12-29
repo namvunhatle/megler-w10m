@@ -110,7 +110,6 @@ EXPORTS
     DcomChannelSetHResult
     DllDebugObjectRPCHook
     DllGetActivationFactory
-    DllGetClassObject
     EnableHookObject
     FreePropVariantArray
     FreePropVariantArrayWorker

@@ -37,7 +37,7 @@ while read -r d; do
   mapfile -t S < <(find "$d" -maxdepth 1 -name '*.c' | sort); r="${d#"$ROOT/core/src"}"; compile "core${r:-/root}" "${CORE[@]}" -- "${S[@]}"
 done < <(find "$ROOT/core/src" -name '*.c' -printf '%h\n' | sort -u)
 mapfile -t S < <(find "$ROOT/core/tests" -maxdepth 1 -name '*.c' ! -name mg_tests_main.c | sort); compile tests "${CORE[@]}" -- "${S[@]}"
-compile app /EHsc /std:c++20 /permissive- /Zc:__cplusplus -- "$HERE/main.cpp"
+compile app /EHsc /std:c++20 /permissive- /Zc:__cplusplus /bigobj "/I$(w "$ROOT/app/Megler")" "/I$(w "$ROOT/core/include")" -- "$HERE/main.cpp" "$ROOT/app/Megler/player/GfxHost.cpp"
 compile wp81 /TC /W3 -- "$HERE/wp81.c"
 echo "compiled $(find "$OUT/obj" -name '*.obj' | wc -l) objects"
 
@@ -45,9 +45,9 @@ LIBS=()
 for d in "$HERE"/lib/*.def; do
   n="$(basename "$d" .def)"; "$LIBTOOL" /nologo /machine:arm "/def:$(w "$d")" "/out:$(w "$OUT/lib/wp_$n.lib")" > /dev/null; LIBS+=("wp_$n.lib")
 done
-NO=(); for n in kernel32 user32 ole32 oleaut32 advapi32 uuid runtimeobject windowsapp shell32 gdi32 ws2_32 bcrypt iphlpapi d3d11 dxgi; do NO+=("/NODEFAULTLIB:$n.lib"); done
+NO=(); for n in kernel32 user32 ole32 oleaut32 advapi32 runtimeobject windowsapp shell32 gdi32 ws2_32 bcrypt iphlpapi d3d11 dxgi d2d1 dwrite; do NO+=("/NODEFAULTLIB:$n.lib"); done
 find "$OUT/obj" -name '*.obj' | sort | while read -r o; do printf '"%s"\n' "$(w "$o")"; done > "$OUT/objects.rsp"
 "$LINK" /nologo "@$(w "$OUT/objects.rsp")" "/OUT:$(w "$OUT/stage/Wp81Core.exe")" "/MAP:$(w "$OUT/Wp81Core.map")" /OPT:REF /OPT:ICF /INCREMENTAL:NO \
-  /APPCONTAINER /SUBSYSTEM:WINDOWS /MACHINE:ARM /DYNAMICBASE /NXCOMPAT /MANIFEST:NO /STACK:0x80000 "/LIBPATH:$(w "$OUT/lib")" "${LIBS[@]}" "${NO[@]}" > "$OUT/link.txt" 2>&1 || {
+  /APPCONTAINER /SUBSYSTEM:WINDOWS /MACHINE:ARM /DYNAMICBASE /NXCOMPAT /MANIFEST:NO /STACK:0x80000 "/LIBPATH:$(w "$OUT/lib")" "${LIBS[@]}" uuid.lib dxguid.lib windowscodecs.lib "${NO[@]}" > "$OUT/link.txt" 2>&1 || {
     grep -oE 'unresolved external symbol [^ ]+' "$OUT/link.txt" | sort | uniq -c; grep -vE 'LNK2019|LNK2001' "$OUT/link.txt" | head -20; exit 1; }
 cp "$HERE/WMAppManifest.xml" "$HERE/groups.txt" "$OUT/stage/"; cp -r "$HERE/Assets" "$OUT/stage/"

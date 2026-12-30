@@ -27,7 +27,7 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-        with: { sparse-checkout: "core\ntools\napp/Wp81Core" }
+        with: { sparse-checkout: "core\ntools\napp/Wp81Core\napp/Megler/player" }
       - name: Core
         shell: bash
         run: bash app/Wp81Core/build.sh

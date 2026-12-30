@@ -4,6 +4,9 @@
 // app.txt in the package names an APK there: that app is run on the screen in place of the tests, with touch and Back.
 // Where nothing is said for 20 seconds, what every thread is at is said once (megler_say_stacks).
 #include <windows.h>
+#include <unknwn.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +24,7 @@
 #include <winrt/Windows.UI.Input.h>
 
 #include "../../core/include/megler.h"
+#include "player/GfxHost.h"
 
 // The static C runtime has it; its headers leave it out for apps.
 extern "C" int __cdecl _putenv(const char*);
@@ -77,20 +81,109 @@ std::string groups(std::string const& package, const char* file = "\\groups.txt"
     return all;
 }
 
-void* windowSurface(void* create, void* display, void* config) {
-    void* made = nullptr;
+/// Done on the window's own thread, and waited for.
+template <class F> void onWindow(F work) {
     HANDLE done = CreateEventExW(nullptr, nullptr, 0, EVENT_ALL_ACCESS);
     gDispatcher.RunAsync(CoreDispatcherPriority::High, [&] {
-        made = reinterpret_cast<void* (*)(void*, void*, void*, const int*)>(create)(display, config, get_unknown(gWindow.get()), nullptr);
+        work(gWindow.get());
         SetEvent(done);
     });
     WaitForSingleObjectEx(done, INFINITE, FALSE);
     CloseHandle(done);
+}
+
+void* windowSurface(void* create, void* display, void* config) {
+    void* made = nullptr;
+    onWindow([&](CoreWindow const& window) {
+        made = reinterpret_cast<void* (*)(void*, void*, void*, const int*)>(create)(display, config, get_unknown(window), nullptr);
+    });
     char line[80];
     sprintf_s(line, "window surface: %p", made);
     put(line);
     return made;
 }
+
+// A Java app's window: its pictures come drawn in memory (megler_window_host.present_pixels), and go to a swap chain of the
+// window by way of a texture that keeps the last one, for a picture of which only a part is new.
+struct Pictures {
+    com_ptr<ID3D11Device> device;
+    com_ptr<ID3D11DeviceContext> context;
+    com_ptr<IDXGISwapChain1> chain;
+    com_ptr<ID3D11Texture2D> last, back;
+    int width = 0, height = 0, shown = 0;
+
+    static void check(const char* what, HRESULT hr) {
+        if (SUCCEEDED(hr)) return;
+        char line[120];
+        sprintf_s(line, "pictures: %s failed, %08x", what, unsigned(hr));
+        put(line);
+        throw_hresult(hr);
+    }
+    void make(int w, int h) {
+        const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_9_3};
+        *this = {};
+        check("D3D11CreateDevice", D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 3,
+                                                     D3D11_SDK_VERSION, device.put(), nullptr, context.put()));
+        com_ptr<IDXGIAdapter> adapter;
+        check("GetAdapter", device.as<IDXGIDevice>()->GetAdapter(adapter.put()));
+        com_ptr<IDXGIFactory2> factory;
+        check("GetParent", adapter->GetParent(__uuidof(IDXGIFactory2), factory.put_void()));
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Width = w, desc.Height = h;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        HRESULT hr = E_FAIL;
+        onWindow([&](CoreWindow const& window) {
+            hr = factory->CreateSwapChainForCoreWindow(device.get(), get_unknown(window), &desc, nullptr, chain.put());
+        });
+        check("CreateSwapChainForCoreWindow", hr);
+        check("GetBuffer", chain->GetBuffer(0, __uuidof(ID3D11Texture2D), back.put_void()));
+        D3D11_TEXTURE2D_DESC t{};
+        t.Width = w, t.Height = h, t.MipLevels = 1, t.ArraySize = 1;
+        t.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        t.SampleDesc.Count = 1;
+        t.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        check("CreateTexture2D", device->CreateTexture2D(&t, nullptr, last.put()));
+        width = w, height = h;
+        put("pictures: the window's swap chain is made");
+    }
+    void show(const void* pixels, int w, int h, int stride, int x, int y, int pw, int ph) {
+        const bool fresh = !chain || w != width || h != height;
+        if (fresh) make(w, h), x = y = 0, pw = w, ph = h;
+        const D3D11_BOX box{UINT(x), UINT(y), 0, UINT(x + pw), UINT(y + ph), 1};
+        context->UpdateSubresource(last.get(), 0, &box, static_cast<const uint8_t*>(pixels) + size_t(y) * stride + size_t(x) * 4, stride, 0);
+        context->CopyResource(back.get(), last.get());
+        const HRESULT hr = chain->Present(1, 0);
+        if (++shown <= 3 || shown % 100 == 0 || FAILED(hr)) {
+            char line[120];
+            sprintf_s(line, "picture %d: %dx%d, its part %d,%d %dx%d, Present %08x", shown, w, h, x, y, pw, ph, unsigned(hr));
+            put(line);
+        }
+        // (The third is kept as a file too, and one of every hundred: to be looked at over the cable.)
+        if (shown == 3 || shown % 100 == 0) keep(pixels, w, h, stride);
+    }
+    static void keep(const void* pixels, int w, int h, int stride) {
+        const std::wstring path = gLogPath.substr(0, gLogPath.rfind(L'\\')) + L"\\picture.raw";
+        HANDLE f = CreateFile2(path.c_str(), GENERIC_WRITE, 0, CREATE_ALWAYS, nullptr);
+        if (f == INVALID_HANDLE_VALUE) return;
+        DWORD n = 0;
+        const int32_t head[] = {w, h};
+        WriteFile(f, head, 8, &n, nullptr);
+        for (int y = 0; y < h; y++) WriteFile(f, static_cast<const uint8_t*>(pixels) + size_t(y) * stride, w * 4, &n, nullptr);
+        CloseHandle(f);
+    }
+} gPictures;
+
+void presentPart(void*, const void* pixels, int w, int h, int stride, int x, int y, int pw, int ph) {
+    try {
+        gPictures.show(pixels, w, h, stride, x, y, pw, ph);
+    } catch (hresult_error const&) {
+    }
+}
+void presentPixels(void* user, const void* pixels, int w, int h, int stride) { presentPart(user, pixels, w, h, stride, 0, 0, w, h); }
 
 void onExit(void*, int status, const char* reason) {
     char line[400];
@@ -98,7 +191,7 @@ void onExit(void*, int status, const char* reason) {
     put(line);
 }
 
-void runApp(std::string const& apk) {
+void runApp(std::string const& apk, std::string const& package) {
     static std::string path;
     path = apk;
     mg_wp81_window_surface = &windowSurface;
@@ -108,6 +201,12 @@ void runApp(std::string const& apk) {
     run.height = gHeight;
     run.density_dpi = gWidth * 160 / 360;
     run.on_exit = &onExit;
+    auto& gfx = megler::app::GfxHost::shared();
+    gfx.setLog([](const char* line, void*) { put((std::string("gfx: ") + line).c_str()); }, nullptr);
+    gfx.setFontFolder((std::wstring(to_hstring(package)) + L"\\android\\fonts").c_str());
+    run.gfx = gfx.callbacks();
+    run.window.present_pixels = &presentPixels;
+    run.window.present_pixels_part = &presentPart;
     char line[500];
     const bool started = megler_run(&run);
     sprintf_s(line, "megler_run %s at %dx%d: %s", apk.c_str(), gWidth, gHeight, started ? "started" : megler_last_error());
@@ -148,7 +247,7 @@ void work() {
     char line[128];
     sprintf_s(line, "megler_init: %s, version %s", runs ? "guest code can run" : "guest code CANNOT run", megler_version());
     put(line);
-    if (!app.empty()) return runApp(package + "\\" + app);
+    if (!app.empty()) return runApp(package + "\\" + app, package);
     if (("," + only + ",").find(",probe,") != std::string::npos) megler_probe(&onTest, nullptr);
     std::thread([] {
         while (GetTickCount64() - gSaid < 20000) Sleep(1000);

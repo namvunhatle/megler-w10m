@@ -16,8 +16,9 @@ export PATH="$VC/bin/Hostx64/x64:$PATH" VSLANG=1033 MSYS2_ARG_CONV_EXCL="*"
 COMMON=(/nologo /c /O2 /MT /utf-8 /FS "/MP$(nproc)" /DWINAPI_FAMILY=WINAPI_FAMILY_APP /DWIN32 /D_WIN32 /D_ARM_ /DUNICODE /D_UNICODE
         /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS /DNDEBUG
         /DMEGLER_WP81=1 /DVirtualAllocFromApp=VirtualAlloc /DVirtualProtectFromApp=VirtualProtect)
+VIEWS=(/DCreateFileMappingFromApp=mg_wp81_create_mapping /DMapViewOfFileFromApp=mg_wp81_map_view)
 Z="$ROOT/core/third_party/zlib"
-CORE=(/TC /std:c11 /W3 "/I$(w "$Z")" "/I$(w "$ROOT/core/third_party/libxaac")" "/I$(w "$ROOT/core/third_party/libvpx")")
+CORE=(/TC /std:c11 /W3 "${VIEWS[@]}" "/I$(w "$Z")" "/I$(w "$ROOT/core/third_party/libxaac")" "/I$(w "$ROOT/core/third_party/libvpx")")
 
 cd "$ROOT"
 mkdir -p "$OUT/lib" "$OUT/stage"
@@ -37,6 +38,7 @@ while read -r d; do
 done < <(find "$ROOT/core/src" -name '*.c' -printf '%h\n' | sort -u)
 mapfile -t S < <(find "$ROOT/core/tests" -maxdepth 1 -name '*.c' ! -name mg_tests_main.c | sort); compile tests "${CORE[@]}" -- "${S[@]}"
 compile app /EHsc /std:c++20 /permissive- /Zc:__cplusplus -- "$HERE/main.cpp"
+compile wp81 /TC /W3 -- "$HERE/wp81.c"
 echo "compiled $(find "$OUT/obj" -name '*.obj' | wc -l) objects"
 
 LIBS=()

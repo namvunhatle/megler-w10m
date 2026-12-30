@@ -89,7 +89,7 @@ export MSYS2_ARG_CONV_EXCL="*"
 # THUMB: how the libraries are built, Thumb-2 on armeabi-v7a; TLS_IE: libt_basic.so's initial-exec thread-local accesses.
 case "$ABI" in
   armeabi-v7a)
-    TARGET=(--target=armv7a-linux-androideabi29 -march=armv7-a -mfloat-abi=softfp -mfpu=neon)
+    TARGET=(--target=armv7a-linux-androideabi29 -march=armv7-a -mfloat-abi=softfp -mfpu=neon -mtp=cp15)
     THUMB=(-mthumb)
     TLS_IE=(-ftls-model=initial-exec)
     STUBS="$ROOT/build/guest/stubs"

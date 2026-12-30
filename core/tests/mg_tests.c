@@ -3423,7 +3423,11 @@ static void test_host(const char *scratch)
         mg_addr base = 0;
         size_t size = 0, got = 0;
         u8 *bytes;
+#if defined(MEGLER_WP81)
+        CHECK(mg_host_module_dump("kernelbase.dll", img, &base, &size) && base && size > 4096); /* (no kernel32.dll there) */
+#else
         CHECK(mg_host_module_dump("kernel32.dll", img, &base, &size) && base && size > 4096);
+#endif
         bytes = mg_file_read_all(img, &got);
         CHECK(bytes && got == size && bytes[0] == 'M' && bytes[1] == 'Z' && !memcmp(bytes, (const void *)base, 512));
         free(bytes);

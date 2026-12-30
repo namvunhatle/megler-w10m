@@ -4,9 +4,6 @@
  */
 #include <windows.h>
 
-WINBASEAPI HANDLE WINAPI CreateFileMappingW(HANDLE, LPSECURITY_ATTRIBUTES, DWORD, DWORD, DWORD, LPCWSTR);
-WINBASEAPI LPVOID WINAPI MapViewOfFile(HANDLE, DWORD, DWORD, DWORD, SIZE_T);
-
 HANDLE WINAPI mg_wp81_create_mapping(HANDLE file, PSECURITY_ATTRIBUTES sa, ULONG protect, ULONG64 size, PCWSTR name)
 {
     return CreateFileMappingW(file, sa, protect, (DWORD)(size >> 32), (DWORD)size, name);

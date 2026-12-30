@@ -27,7 +27,7 @@ namespace shellLog {
 void write(const std::string& line) {
     static HANDLE file = INVALID_HANDLE_VALUE;
     kept.push_back(line);
-    if (file == INVALID_HANDLE_VALUE) file = CreateFile2((platform::localStateDirectory() + L"\\screen.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, nullptr);
+    if (file == INVALID_HANDLE_VALUE) file = CreateFile2((platform::localStateDirectory() + L"\\screen.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, CREATE_ALWAYS, nullptr);
     const std::string out = timeOfDay() + " " + line + "\r\n";
     DWORD n;
     WriteFile(file, out.data(), DWORD(out.size()), &n, nullptr);

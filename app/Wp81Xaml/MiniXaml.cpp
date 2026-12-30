@@ -124,6 +124,8 @@ Family familyOf(std::wstring const& text) {
         if (auto h = one.find(L'#'); h != std::wstring::npos) one = one.substr(h + 1);
         while (!one.empty() && one.front() == L' ') one.erase(0, 1);
         while (!one.empty() && one.back() == L' ') one.pop_back();
+        // (DirectWrite has "Roboto Medium" as the family Roboto at that weight, which the text asks for by itself.)
+        if (const std::wstring_view medium = L" Medium"; one.size() > medium.size() && one.ends_with(medium)) one.resize(one.size() - medium.size());
         bool done = false;
         for (auto c : {dev.own.get(), dev.system.get()}) {
             UINT32 index;

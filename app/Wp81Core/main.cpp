@@ -27,18 +27,25 @@ using namespace winrt::Windows::UI::Core;
 
 namespace {
 
-HANDLE gLog = INVALID_HANDLE_VALUE;
+std::wstring gLogPath;
 volatile ULONGLONG gSaid;
 SRWLOCK gLogLock = SRWLOCK_INIT;
 
 void put(const char* text) {
     gSaid = GetTickCount64();
     AcquireSRWLockExclusive(&gLogLock);
-    if (gLog != INVALID_HANDLE_VALUE) {
-        std::string line = std::string(text) + "\n";
+    std::string line = std::string(text) + "\n";
+    // (Opened for each line: the cable's reader is refused a file that somebody has open to be written, and the reverse.)
+    for (int i = 0; i < 200 && !gLogPath.empty(); i++) {
+        HANDLE f = CreateFile2(gLogPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, OPEN_ALWAYS, nullptr);
+        if (f == INVALID_HANDLE_VALUE) {
+            Sleep(5);
+            continue;
+        }
         DWORD n = 0;
-        WriteFile(gLog, line.data(), DWORD(line.size()), &n, nullptr);
-        FlushFileBuffers(gLog);
+        WriteFile(f, line.data(), DWORD(line.size()), &n, nullptr);
+        CloseHandle(f);
+        break;
     }
     ReleaseSRWLockExclusive(&gLogLock);
 }
@@ -69,7 +76,8 @@ void work() {
     } catch (hresult_error const&) {
     }
     if (data.empty()) return;
-    gLog = CreateFile2((std::wstring(to_hstring(data)) + L"\\core.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, nullptr);
+    gLogPath = std::wstring(to_hstring(data)) + L"\\core.log";
+    DeleteFileW(gLogPath.c_str());
     put(("started; package " + package).c_str());
     std::string only = groups(package);
     if (!only.empty()) _putenv(("MG_TESTS_ONLY=" + only).c_str());

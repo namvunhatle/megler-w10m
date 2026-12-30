@@ -22,6 +22,13 @@ CORE=(/TC /std:c11 /W3 "${VIEWS[@]}" "/I$(w "$Z")" "/I$(w "$ROOT/core/third_part
 
 cd "$ROOT"
 mkdir -p "$OUT/lib" "$OUT/stage"
+# (The build machine's Git Bash has no unzip: Python in its place, for the one call sqlite-fetch.sh makes of it.)
+if ! command -v unzip > /dev/null; then
+  unzip() { python -c 'import os,sys,zipfile
+z = zipfile.ZipFile(sys.argv[1])
+for n in sys.argv[3:]: open(os.path.join(sys.argv[2], os.path.basename(n)), "wb").write(z.read(n))' "$(cygpath -w "$4")" "$(cygpath -w "${@: -1}")" "${@:5:$#-6}"; }
+  export -f unzip
+fi
 env -u MSYS2_ARG_CONV_EXCL bash tools/sqlite-fetch.sh
 CORE+=(/DMG_HAVE_SQLITE=1 "/I$(w "$ROOT/build/sqlite")")
 MEGLER_PYTHON=python bash tools/build-dvm-fixtures.sh

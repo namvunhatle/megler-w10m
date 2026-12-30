@@ -414,6 +414,61 @@ LONG WINAPI answer(ULONG a, ULONG b, ULONG c, ULONG d, ULONG e, ULONG f, ULONG g
     return got;
 }
 
+// What XAML does with its window by MinUser's functions, which know no window of a native XAP: kept here instead.
+struct Kept { LONG_PTR hwnd; LONG_PTR key; LONG_PTR value; };
+Kept gKept[64];
+LONG_PTR* kept(LONG_PTR hwnd, LONG_PTR key, bool make) {
+    for (auto& k : gKept) {
+        if (k.hwnd == hwnd && k.key == key) return &k.value;
+        if (!k.hwnd && make) {
+            k = {hwnd, key, 0};
+            return &k.value;
+        }
+    }
+    return nullptr;
+}
+void *gSetLong, *gGetLong, *gSetProp, *gGetProp;
+LRESULT CALLBACK noMessages(HWND, UINT, WPARAM, LPARAM) { return 0; }
+// (A property's name is an atom or a string: the string's own hash is its key.)
+LONG_PTR propKey(const wchar_t* name) {
+    if (ULONG(name) < 0x10000) return 0x100000 + LONG_PTR(name);
+    ULONG h = 5381;
+    for (; *name; name++) h = h * 33 + *name;
+    return LONG_PTR(h | 0x40000000);
+}
+LONG WINAPI setLong(HWND w, int i, LONG v) {
+    SetLastError(0);
+    LONG got = reinterpret_cast<decltype(&setLong)>(gSetLong)(w, i, v);
+    say("XAML SetWindowLong(%p, %d, 0x%lx): 0x%lx, error %lu", w, i, v, got, GetLastError());
+    if (got || !GetLastError()) return got;
+    LONG_PTR* k = kept(LONG_PTR(w) | 1, i, true);
+    LONG was = k ? LONG(*k) : 0;
+    if (k) *k = v;
+    return was ? was : i == -4 ? LONG(&noMessages) : 0;
+}
+LONG WINAPI getLong(HWND w, int i) {
+    LONG got = reinterpret_cast<decltype(&getLong)>(gGetLong)(w, i);
+    LONG_PTR* k = got ? nullptr : kept(LONG_PTR(w) | 1, i, false);
+    say("XAML GetWindowLong(%p, %d): 0x%lx, kept 0x%lx", w, i, got, k ? LONG(*k) : 0);
+    return k ? LONG(*k) : got;
+}
+BOOL WINAPI setProp(HWND w, const wchar_t* name, HANDLE v) {
+    BOOL got = reinterpret_cast<decltype(&setProp)>(gSetProp)(w, name, v);
+    say("XAML SetProp(%p, %p): %d", w, name, got);
+    if (!got)
+        if (LONG_PTR* k = kept(LONG_PTR(w) | 1, propKey(name), true)) *k = LONG_PTR(v), got = TRUE;
+    return got;
+}
+HANDLE WINAPI getProp(HWND w, const wchar_t* name) {
+    HANDLE got = reinterpret_cast<decltype(&getProp)>(gGetProp)(w, name);
+    if (!got)
+        if (LONG_PTR* k = kept(LONG_PTR(w) | 1, propKey(name), false)) got = HANDLE(*k);
+    return got;
+}
+const struct { const char* name; void** was; void* mine; } kWindowAsked[] = {
+    {"SetWindowLongW", &gSetLong, reinterpret_cast<void*>(&setLong)}, {"GetWindowLongW", &gGetLong, reinterpret_cast<void*>(&getLong)},
+    {"SetPropW", &gSetProp, reinterpret_cast<void*>(&setProp)}, {"GetPropW", &gGetProp, reinterpret_cast<void*>(&getProp)}};
+
 template <int M, int... Q>
 void askHere(const wchar_t* module, std::integer_sequence<int, Q...>) {
     void* mine[] = {reinterpret_cast<void*>(&answer<M, Q>)...};
@@ -427,6 +482,13 @@ void askHere(const wchar_t* module, std::integer_sequence<int, Q...>) {
         for (; n->u1.AddressOfData; n++, at++) {
             if (IMAGE_SNAP_BY_ORDINAL(n->u1.Ordinal)) continue;
             const char* name = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + n->u1.AddressOfData)->Name;
+            for (auto& w : kWindowAsked)
+                if (M == 1 && !strcmp(name, w.name)) {
+                    // (The function itself, not a delay-loaded one's stub, which would write over this.)
+                    HMODULE user = GetModuleHandleW(L"MinUser.dll");
+                    *w.was = user ? reinterpret_cast<void*>(GetProcAddress(user, name)) : nullptr;
+                    if (*w.was) put(at, w.mine), found++;
+                }
             for (int q = 0; q < kQuestions; q++)
                 if (!strcmp(name, kAsked[q])) {
                     gQuestions[M][q] = {kAsked[q], at, *at, mine[q]};

@@ -2957,6 +2957,9 @@ static EGLSurface g_eglCreateWindowSurface(EGLDisplay d, EGLConfig config, mg_nw
             EGLConfig candidates[32];
             int count = surface_configs(d, config, candidates, (int)MG_COUNT(candidates)), k;
             fn_query_surface query = A(fn_query_surface, "eglQuerySurface");
+            /* (The app's own configuration first: this ANGLE makes a context current only on a surface of the context's format, and
+               has no contexts without a configuration.) */
+            h = mg_wp81_window_surface(angle("eglCreateWindowSurface"), d, config);
             for (k = 0; k < count && !h; k++) h = mg_wp81_window_surface(angle("eglCreateWindowSurface"), d, candidates[k]);
             on_screen = h != NULL;
             if (h && query) {

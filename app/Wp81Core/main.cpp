@@ -162,8 +162,10 @@ struct Pictures {
             sprintf_s(line, "picture %d: %dx%d, its part %d,%d %dx%d, Present %08x", shown, w, h, x, y, pw, ph, unsigned(hr));
             put(line);
         }
-        // (The third is kept as a file too, and one of every hundred: to be looked at over the cable.)
-        if (shown == 3 || shown % 100 == 0) keep(pixels, w, h, stride);
+        // (The first is kept as a file too, and then one a second at most: to be looked at over the cable.)
+        static ULONGLONG kept = 0;
+        const ULONGLONG now = GetTickCount64();
+        if (shown == 1 || now - kept >= 1000) kept = now, keep(pixels, w, h, stride);
     }
     static void keep(const void* pixels, int w, int h, int stride) {
         const std::wstring path = gLogPath.substr(0, gLogPath.rfind(L'\\')) + L"\\picture.raw";
@@ -223,6 +225,32 @@ void runApp(std::string const& apk, std::string const& package) {
     }
 }
 
+/// Which of the phone's own folders an app may look into for APKs: said in the log, of the files only how many and the APKs.
+void findApks() {
+    for (const wchar_t* folder : {L"C:\\Data\\Users\\Public\\Downloads", L"C:\\Data\\Users\\Public\\Documents", L"C:\\Data\\Users\\Public",
+                                  L"D:"}) {
+        WIN32_FIND_DATAW found;
+        const std::wstring all = std::wstring(folder) + L"\\*";
+        HANDLE h = FindFirstFileExW(all.c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, 0);
+        const DWORD error = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+        int n = 0;
+        std::string apks;
+        if (!error) {
+            do {
+                const std::wstring name = found.cFileName;
+                n++;
+                if (name.size() > 4 && !_wcsicmp(name.c_str() + name.size() - 4, L".apk")) {
+                    HANDLE f = CreateFile2((std::wstring(folder) + L"\\" + name).c_str(), GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, nullptr);
+                    apks += " " + to_string(name) + (f == INVALID_HANDLE_VALUE ? " (not readable: " + std::to_string(GetLastError()) + ")" : " (readable)");
+                    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+                }
+            } while (FindNextFileW(h, &found));
+            FindClose(h);
+        }
+        put(("folder " + to_string(folder) + ": error " + std::to_string(error) + ", " + std::to_string(n) + " entries; APKs:" + apks).c_str());
+    }
+}
+
 void work() {
     init_apartment(apartment_type::multi_threaded);
     static std::string data, package;
@@ -235,6 +263,7 @@ void work() {
     gLogPath = std::wstring(to_hstring(data)) + L"\\core.log";
     DeleteFileW(gLogPath.c_str());
     put(("started; package " + package).c_str());
+    findApks();
     const std::string app = groups(package, "\\app.txt");
     std::string only = groups(package);
     if (!only.empty()) _putenv(("MG_TESTS_ONLY=" + only).c_str());

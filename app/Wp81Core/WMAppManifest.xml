@@ -5,6 +5,7 @@
     <IconPath IsRelative="true" IsResource="false">Assets\StoreLogo.png</IconPath>
     <Capabilities>
       <Capability Name="ID_CAP_NETWORKING" />
+      <Capability Name="ID_CAP_PUBLIC_FOLDER_FULL" />
     </Capabilities>
     <FunctionalCapabilities>
       <FunctionalCapability Name="ID_FUNCCAP_EXTEND_MEM" />

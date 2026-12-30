@@ -18,6 +18,17 @@
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Text.h>
 
+// Windows.UI.Text.FontWeights is XAML's too (Windows.UI.Xaml.dll): asked outside a XAML thread it ends in RPC_E_WRONG_THREAD.
+namespace winrt::Windows::UI::Text {
+struct MxFontWeights {
+    static FontWeight Normal() { return {400}; }
+    static FontWeight Medium() { return {500}; }
+    static FontWeight SemiBold() { return {600}; }
+    static FontWeight Bold() { return {700}; }
+};
+} // namespace winrt::Windows::UI::Text
+#define FontWeights MxFontWeights
+
 namespace winrt::Windows::UI::Xaml {
 
 enum class Visibility { Visible, Collapsed };

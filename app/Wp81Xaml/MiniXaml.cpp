@@ -18,6 +18,7 @@
 
 #include <winrt/Windows.ApplicationModel.Activation.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.Graphics.Display.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.UI.Input.h>
 #include <winrt/Windows.UI.ViewManagement.h>
@@ -42,7 +43,8 @@ struct Device {
     com_ptr<IDWriteFactory> write;
     com_ptr<IDWriteFontCollection> own, system;
     com_ptr<IWICImagingFactory> wic;
-    float scale = 1, width = 0, height = 0;
+    float scale = 1, width = 0, height = 0; // pixels; the layout's units to them
+    float touch = 1;                         // the window's units to the layout's
 } dev;
 
 bool layoutWanted = true, paintWanted = true, animating = false, running = true;
@@ -1162,7 +1164,13 @@ void makeDevice(WC::CoreWindow const& window) {
     check_hresult(adapter->GetParent(__uuidof(IDXGIFactory2), factory.put_void()));
     const auto bounds = window.Bounds();
     DXGI_SWAP_CHAIN_DESC1 desc{};
-    desc.Width = UINT(bounds.Width), desc.Height = UINT(bounds.Height);
+    // (The window is told in view pixels, 480 wide on the Mi 4: the screen has ResolutionScale as many.)
+    const auto display = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView();
+    const float raw = std::max(1.f, int(display.ResolutionScale()) / 100.f);
+    dev.touch = kWidth / bounds.Width;
+    desc.Width = UINT(std::lround(bounds.Width * raw)), desc.Height = UINT(std::lround(bounds.Height * raw));
+    say("window " + std::to_string(bounds.Width) + "x" + std::to_string(bounds.Height) + ", resolution scale " + std::to_string(raw) + ", dpi " +
+        std::to_string(display.LogicalDpi()) + ", raw " + std::to_string(display.RawDpiX()));
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -1277,7 +1285,7 @@ void run(std::function<ElementPtr()> root, std::function<bool()> back, std::func
     rootElement = root();
     auto place = [](WC::PointerEventArgs const& e) {
         const auto p = e.CurrentPoint().Position();
-        return winrt::Windows::Foundation::Point{p.X / dev.scale, p.Y / dev.scale};
+        return winrt::Windows::Foundation::Point{p.X * dev.touch, p.Y * dev.touch};
     };
     window.PointerPressed([=](auto&&, WC::PointerEventArgs const& e) { const auto p = place(e); pressed(p.X, p.Y); });
     window.PointerMoved([=](auto&&, WC::PointerEventArgs const& e) { const auto p = place(e); moved(p.X, p.Y); });

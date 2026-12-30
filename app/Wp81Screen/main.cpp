@@ -333,6 +333,36 @@ LONG text(const wchar_t* what, ULONG length, ULONG out) {
     return ERROR_SUCCESS;
 }
 
+// PACKAGE_INFO (appmodel.h) as 32-bit Windows lays it out.
+struct PackageInfo {
+    UINT32 reserved, flags;
+    const wchar_t *path, *full, *family;
+    UINT32 idReserved, architecture;
+    USHORT revision, build, minor, major;
+    const wchar_t *name, *publisher, *resource, *publisherId;
+};
+static_assert(sizeof(PackageInfo) == 0x34);
+
+const wchar_t* folder() {
+    static wchar_t exe[MAX_PATH];
+    if (!exe[0]) {
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        *wcsrchr(exe, L'\\') = 0;
+    }
+    return exe;
+}
+
+LONG packages(ULONG length, ULONG out, ULONG count) {
+    if (!readable(length)) return ERROR_INVALID_PARAMETER;
+    UINT32& have = *reinterpret_cast<UINT32*>(length);
+    const bool fits = have >= sizeof(PackageInfo) && out;
+    have = sizeof(PackageInfo);
+    if (readable(count)) *reinterpret_cast<UINT32*>(count) = 1;
+    if (!fits) return ERROR_INSUFFICIENT_BUFFER;
+    *reinterpret_cast<PackageInfo*>(out) = {0, 0, folder(), kFull, kFamily, 0, PROCESSOR_ARCHITECTURE_ARM, 0, 0, 1, 0, L"5B0F3C1E-6D0A-4D0F-9A53-0D1D7A7C8121", L"CN=MeglerWp81", nullptr, L"a1b2c3d4e5f6g"};
+    return ERROR_SUCCESS;
+}
+
 template <int M, int Q>
 LONG WINAPI answer(ULONG a, ULONG b, ULONG c, ULONG d, ULONG e, ULONG f, ULONG g, ULONG h) {
     Question& q = gQuestions[M][Q];
@@ -348,17 +378,18 @@ LONG WINAPI answer(ULONG a, ULONG b, ULONG c, ULONG d, ULONG e, ULONG f, ULONG g
     if (!got && Q <= 1 && readable(b)) said = reinterpret_cast<const wchar_t*>(b);
     if (!got && (Q == 2 || Q == 7) && readable(c)) said = reinterpret_cast<const wchar_t*>(c);
     say("%s asks %s(0x%lx, 0x%lx, 0x%lx, 0x%lx) %ls: 0x%lx %ls", M ? "XAML" : "MRT", q.name, a, b, c, d, asked, got, said);
+    if (Q == 4) {
+        got = packages(b, c, d);
+        say("  answered here: 0x%lx, one package at %ls", got, folder());
+    }
     if (got && got != ERROR_INSUFFICIENT_BUFFER) {
         LONG now = got;
         if (Q <= 1 && readable(a)) {
             *reinterpret_cast<UINT32*>(a) = had;
             now = text(Q ? kFamily : kFull, a, b);
         } else if (Q == 2 && readable(b)) {
-            wchar_t exe[MAX_PATH] = {};
-            GetModuleFileNameW(nullptr, exe, MAX_PATH);
-            *wcsrchr(exe, L'\\') = 0;
             *reinterpret_cast<UINT32*>(b) = had;
-            now = text(exe, b, c);
+            now = text(folder(), b, c);
         } else if (Q == 5 && readable(b)) {
             *reinterpret_cast<int*>(b) = 2;
             now = ERROR_SUCCESS;

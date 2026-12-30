@@ -795,6 +795,16 @@ static char g_how[48];                 /* which attempt made the display */
 static MG_THREAD_LOCAL EGLint g_error = EGL_SUCCESS;
 
 /* A display to be made: for whom (NULL: the app), the native display ANGLE is given, and what came of it. */
+#if MEGLER_WP81
+/*
+ * Windows Phone 8.1's ANGLE (Microsoft's of 2016, on Direct3D feature level 9_3) takes no texture of the shell's: it has
+ * neither EGL_ANGLE_d3d_texture_client_buffer nor, at that level, share handles. The app's window surface is EGL's own of the
+ * shell's window there. A CoreWindow answers on its own thread, so the shell makes the surface (app/Wp81Core/main.cpp) with
+ * ANGLE's eglCreateWindowSurface, which it is given; NULL where it could not.
+ */
+void *(*mg_wp81_window_surface)(void *create, void *display, void *config);
+#endif
+
 typedef struct made_display {
     const char *whose;
     void *native;
@@ -971,6 +981,9 @@ static void make_display(made_display *m)
     fn_initialize init = A(fn_initialize, "eglInitialize");
     char features[160];
     size_t i;
+#if MEGLER_WP81
+    get_attrib = NULL;                 /* (This ANGLE knows no features to turn off, and refuses a display asked for with them.) */
+#endif
     features_off_text(features, sizeof(features));
     if (!get) get = A(fn_platform_display, "eglGetPlatformDisplay");
     if (!init) return;
@@ -1595,6 +1608,7 @@ typedef struct surface {
     mg_nwindow *window;
     int width, height;
     bool from_host;                    /* its texture is the shell's */
+    bool on_screen;                    /* Windows Phone 8.1: EGL's own surface of the shell's window (mg_wp81_window_surface) */
     mesa_ring *ring;                   /* a NativeActivity's window on Mesa, shown from the pbuffers' textures; then native is it too */
     void *native;                      /* the window's own surface (mg_nwindow_ops.egl_create); NULL for one of EGL's */
     int current;                       /* a window's own: the threads it is current on, as draw and as read, each counted */
@@ -2858,7 +2872,7 @@ static EGLSurface g_eglCreateWindowSurface(EGLDisplay d, EGLConfig config, mg_nw
         /* (The entry stays taken, its handle its own address, until EGL's surface is in it.) */
         EGLSurface h = NULL;
         int width, height;
-        bool from_host = false;
+        bool from_host = false, on_screen = false;
         mg_nwindow_buffer_size(window, &width, &height);
         if (run->window.acquire_target && g_d3d_device) {
 #if MG_MOBILE_GRAPHICS
@@ -2938,6 +2952,21 @@ static EGLSurface g_eglCreateWindowSurface(EGLDisplay d, EGLConfig config, mg_nw
                 return s->handle;
             }
         }
+#if MEGLER_WP81
+        if (!h && mg_wp81_window_surface) {
+            EGLConfig candidates[32];
+            int count = surface_configs(d, config, candidates, (int)MG_COUNT(candidates)), k;
+            fn_query_surface query = A(fn_query_surface, "eglQuerySurface");
+            for (k = 0; k < count && !h; k++) h = mg_wp81_window_surface(angle("eglCreateWindowSurface"), d, candidates[k]);
+            on_screen = h != NULL;
+            if (h && query) {
+                EGLint sw = 0, sh = 0;
+                if (query(d, h, EGL_WIDTH, &sw) && query(d, h, EGL_HEIGHT, &sh) && (sw != width || sh != height))
+                    mg_warn("egl: the shell's window is %dx%d, the app's %dx%d", (int)sw, (int)sh, width, height);
+            }
+            if (!h) mg_err("egl: no surface of the shell's window (%d configurations tried)", count);
+        }
+#endif
         if (!h) {
             /* No shell behind us (the tests), or its texture was refused: an off-screen buffer keeps the app running. */
             EGLint size[] = { EGL_WIDTH, 0, EGL_HEIGHT, 0, EGL_NONE };
@@ -2955,6 +2984,7 @@ static EGLSurface g_eglCreateWindowSurface(EGLDisplay d, EGLConfig config, mg_nw
         s->width = width;
         s->height = height;
         s->from_host = from_host;
+        s->on_screen = on_screen;
         s->handle = h;
         mg_lock_release(&g_surfaces_lock);
 #if !MG_MOBILE_GRAPHICS
@@ -2963,7 +2993,7 @@ static EGLSurface g_eglCreateWindowSurface(EGLDisplay d, EGLConfig config, mg_nw
             mg_lock_release(&g_host_target_lock);
         }
 #endif
-        mg_info("egl: window surface %dx%d%s", width, height, from_host ? "" : " (off-screen)");
+        mg_info("egl: window surface %dx%d%s", width, height, from_host ? "" : on_screen ? " on the shell's window" : " (off-screen)");
         return h;
     }
 }
@@ -5277,6 +5307,9 @@ static EGLBoolean g_eglSwapBuffers(EGLDisplay d, EGLSurface handle)
         fn_gl_void flush = A(fn_gl_void, "glFlush");
         if (flush) flush();
         if (run->window.present) run->window.present(run->window.user);
+    } else if (s->on_screen) {
+        fn_swap real = A(fn_swap, "eglSwapBuffers");
+        if (!real || !real(d, handle)) return 0;
     } else if (s->window && mg_egl_is_mesa()) {
         mesa_present(s->width, s->height);
 #else

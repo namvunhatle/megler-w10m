@@ -137,7 +137,7 @@ struct GlesView : implements<GlesView, IFrameworkViewSource, IFrameworkView> {
             context = eglCreateContext(display, config, nullptr, attributes);
             say("OpenGL ES %d context: %p, error 0x%x", version, context, eglGetError());
         }
-        surface = eglCreateWindowSurface(display, config, get_unknown(window), nullptr);
+        surface = eglCreateWindowSurface(display, config, winrt::get_unknown(window), nullptr);
         say("window surface: %p, error 0x%x", surface, eglGetError());
         if (!context || !surface || !eglMakeCurrent(display, surface, surface, context)) return say("not current, error 0x%x", eglGetError()), false;
         SYM(gl, const char*, glGetString, unsigned);

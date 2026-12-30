@@ -1,5 +1,6 @@
 // Asks Windows Phone 8.1 the one question a port of Megler depends on: may an app make memory executable and run it?
-// Shows each way tried on the screen, and writes the same to LocalState\probe.txt.
+// Writes each way tried to probe.txt in the app's local folder, line by line, so a crash still leaves what came before;
+// the message box is only a convenience.
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
@@ -10,13 +11,13 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.System.h>
-#include <winrt/Windows.UI.Xaml.h>
-#include <winrt/Windows.UI.Xaml.Controls.h>
-#include <winrt/Windows.UI.Xaml.Interop.h>
-#include <winrt/Windows.UI.Xaml.Markup.h>
+#include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Popups.h>
 
 using namespace winrt;
-using namespace winrt::Windows::UI::Xaml;
+using namespace winrt::Windows::ApplicationModel::Core;
+using namespace winrt::Windows::UI::Core;
 
 namespace {
 
@@ -24,10 +25,15 @@ constexpr SIZE_T kPage = 4096;
 const unsigned short kCode[] = {0x202a, 0x4770}; // Thumb: movs r0, #42 ; bx lr
 
 std::wstring gReport;
+HANDLE gLog = INVALID_HANDLE_VALUE;
 void say(const wchar_t* what, const wchar_t* result, DWORD code) {
     wchar_t line[256];
     swprintf_s(line, L"%s: %s (%lu / 0x%08lX)\n", what, result, code, code);
     gReport += line;
+    if (gLog == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    WriteFile(gLog, line, DWORD(wcslen(line) * sizeof(wchar_t)), &n, nullptr);
+    FlushFileBuffers(gLog);
 }
 
 // No C++ objects here: __try does not go with unwinding.
@@ -102,6 +108,8 @@ void probe() {
     } catch (hresult_error const& e) {
         say(L"LocalFolder", L"failed", DWORD(e.code().value));
     }
+    if (!folder.empty()) gLog = CreateFile2((folder + L"\\probe.txt").c_str(), GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, nullptr);
+    say(L"0 started", L"", 0);
     protectRx();
     allocRwx();
     sectionViews(L"3 memory section, RW + RX views", INVALID_HANDLE_VALUE);
@@ -111,34 +119,35 @@ void probe() {
     } catch (hresult_error const& e) {
         say(L"App memory limit", L"failed", DWORD(e.code().value));
     }
-    if (folder.empty()) return;
-    HANDLE f = CreateFile2((folder + L"\\probe.txt").c_str(), GENERIC_WRITE, 0, CREATE_ALWAYS, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return;
-    DWORD n = 0;
-    WriteFile(f, gReport.data(), DWORD(gReport.size() * sizeof(wchar_t)), &n, nullptr);
-    CloseHandle(f);
+    say(L"9 finished", L"", 0);
+    if (gLog != INVALID_HANDLE_VALUE) CloseHandle(gLog);
+    gLog = INVALID_HANDLE_VALUE;
 }
 
-struct App : ApplicationT<App, Markup::IXamlMetadataProvider> {
-    void OnLaunched(Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&) {
-        if (gReport.empty()) probe();
-        Controls::TextBlock text;
-        text.Text(L"Megler WP8.1 probe\n\n" + gReport);
-        text.TextWrapping(TextWrapping::Wrap);
-        text.FontSize(20);
-        text.Margin({16, 48, 16, 16});
-        Window::Current().Content(text);
-        Window::Current().Activate();
+struct View : implements<View, IFrameworkViewSource, IFrameworkView> {
+    IFrameworkView CreateView() { return *this; }
+    void Initialize(CoreApplicationView const& view) {
+        view.Activated([](auto&&, auto&&) { CoreWindow::GetForCurrentThread().Activate(); });
     }
-    Markup::IXamlType GetXamlType(Interop::TypeName const&) { return nullptr; }
-    Markup::IXamlType GetXamlType(hstring const&) { return nullptr; }
-    com_array<Markup::XmlnsDefinition> GetXmlnsDefinitions() { return {}; }
+    void SetWindow(CoreWindow const&) {}
+    void Load(hstring const&) {}
+    void Run() {
+        CoreWindow window = CoreWindow::GetForCurrentThread();
+        window.Activate();
+        probe();
+        try {
+            Windows::UI::Popups::MessageDialog(gReport, L"Megler WP8.1 probe").ShowAsync();
+        } catch (hresult_error const&) {
+        }
+        window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
+    }
+    void Uninitialize() {}
 };
 
 } // namespace
 
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     init_apartment(apartment_type::multi_threaded);
-    Application::Start([](auto&&) { make<App>(); });
+    CoreApplication::Run(make<View>());
     return 0;
 }

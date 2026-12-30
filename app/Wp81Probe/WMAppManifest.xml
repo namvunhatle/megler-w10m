@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Deployment xmlns="http://schemas.microsoft.com/windowsphone/2012/deployment" AppPlatformVersion="8.0">
+  <DefaultLanguage xmlns="" code="en-US" />
+  <App xmlns="" Title="Megler probe" RuntimeType="Modern Native" Version="0.2.0.0" Description="Megler WP8.1 probe" HubType="0" ProductID="{5b0f3c1e-6d0a-4d0f-9a53-0d1d7a7c8101}" Genre="apps.normal" IsBeta="false" Author="MeglerWp81" Publisher="MeglerWp81" PublisherID="{5b0f3c1e-6d0a-4d0f-9a53-0d1d7a7c8102}">
+    <IconPath IsRelative="true" IsResource="false">Assets\StoreLogo.png</IconPath>
+    <Capabilities>
+      <Capability Name="ID_CAP_NETWORKING" />
+    </Capabilities>
+    <Tasks>
+      <DefaultTask Name="_default" ImagePath="Wp81Probe.exe" ImageParams="" />
+    </Tasks>
+    <Tokens>
+      <PrimaryToken TokenID="Wp81ProbeToken" TaskName="_default">
+        <TemplateFlip>
+          <SmallImageURI IsRelative="true" IsResource="false">Assets\Square150x150Logo.png</SmallImageURI>
+          <Count>0</Count>
+          <BackgroundImageURI IsRelative="true" IsResource="false">Assets\Square150x150Logo.png</BackgroundImageURI>
+          <Title>Megler probe</Title>
+        </TemplateFlip>
+      </PrimaryToken>
+    </Tokens>
+    <ScreenResolutions>
+      <ScreenResolution Name="ID_RESOLUTION_WVGA" />
+      <ScreenResolution Name="ID_RESOLUTION_WXGA" />
+      <ScreenResolution Name="ID_RESOLUTION_HD720P" />
+    </ScreenResolutions>
+  </App>
+</Deployment>

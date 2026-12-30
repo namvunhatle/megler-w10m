@@ -27,18 +27,12 @@ jobs:
         shell: bash
         working-directory: app/Wp81Screen
         run: |
-          # XAML asks for the package's resources.pri as it starts; Windows Phone 8.1 reads the mrm_prif format.
-          MP="$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/10.0.22621.0/x64/makepri.exe")"
+          # XAML asks for the package's resources.pri as it starts; Windows Phone 8.1's MrmCoreR.dll reads the mrm_pri1 format.
+          MP="/c/Program Files (x86)/Windows Kits/10/bin/10.0.22621.0/x64/makepri.exe"
           export MSYS2_ARG_CONV_EXCL='*'
-          for v in 6.3.1 6.3.0 6.2.1; do
-            mkdir -p out/pri/$v/in/Assets; cp Assets/*.png out/pri/$v/in/Assets/
-            "$MP" createconfig /cf out/pri/$v/c.xml /dq en-US /pv $v /o || true
-            "$MP" new /pr out/pri/$v/in /cf out/pri/$v/c.xml /in 5B0F3C1E-6D0A-4D0F-9A53-0D1D7A7C8121 /of out/pri/$v/resources.pri /o || true
-            echo "$v: $(head -c 8 out/pri/$v/resources.pri)"
-          done
-          for v in 6.3.1 6.3.0 6.2.1; do
-            if [ "$(head -c 8 out/pri/$v/resources.pri)" = mrm_prif ]; then cp out/pri/$v/resources.pri out/stage/; echo "took $v"; break; fi
-          done
-          test -f out/stage/resources.pri
+          mkdir -p out/pri/Assets; cp Assets/*.png out/pri/Assets/
+          "$MP" createconfig /cf out/pri.xml /dq en-US /pv 6.3.0 /o
+          "$MP" new /pr out/pri /cf out/pri.xml /in 5B0F3C1E-6D0A-4D0F-9A53-0D1D7A7C8121 /of out/stage/resources.pri /o
+          [ "$(head -c 8 out/stage/resources.pri)" = mrm_pri1 ]
       - uses: actions/upload-artifact@v4
         with: { name: stage, path: app/Wp81Screen/out/stage }

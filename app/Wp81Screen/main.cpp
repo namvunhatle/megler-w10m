@@ -11,6 +11,7 @@
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.ApplicationModel.Activation.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.ApplicationModel.Resources.Core.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Storage.h>
@@ -69,8 +70,6 @@ void openLog() {
         std::string early;
         early.swap(gEarly);
         if (!early.empty()) say("%s(the log opens)", early.c_str());
-        auto id = Windows::ApplicationModel::Package::Current().Id();
-        say("package %ls, full name %ls", id.Name().c_str(), id.FullName().c_str());
     } catch (hresult_error const& e) {
         say("no local folder yet: 0x%08x", unsigned(e.code().value));
     }
@@ -294,10 +293,128 @@ struct GlesView : implements<GlesView, IFrameworkViewSource, IFrameworkView> {
     }
 };
 
+// A XAP has no package identity to Windows' own functions, and the resource manager XAML starts with asks for one. Its
+// questions are said, and the ones left without an answer are answered here, for this process alone: in the import table of
+// the DLL that asks.
+const wchar_t kFamily[] = L"5B0F3C1E-6D0A-4D0F-9A53-0D1D7A7C8121_a1b2c3d4e5f6g";
+const wchar_t kFull[] = L"5B0F3C1E-6D0A-4D0F-9A53-0D1D7A7C8121_0.1.0.0_arm__a1b2c3d4e5f6g";
+struct Question {
+    const char* name;
+    void** slot;
+    void* was;
+    void* mine;
+};
+const char* const kAsked[] = {"GetCurrentPackageFullName", "GetCurrentPackageFamilyName", "GetPackagePathByFullName", "GetCurrentPackageId", "GetCurrentPackageInfo",
+    "GetStagedPackageOrigin", "PackageIdFromFullName", "PackageFamilyNameFromFullName", "GetCurrentPackageApplicationResourcesContext",
+    "GetCurrentPackageResourcesContext", "GetPackageResourcesProperty", "AppXGetOSMaxVersionTested"};
+constexpr int kQuestions = int(std::size(kAsked)), kModules = 2;
+Question gQuestions[kModules][kQuestions];
+
+bool readable(ULONG at) {
+    MEMORY_BASIC_INFORMATION m{};
+    return at > 0x10000 && VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof(m)) && m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+}
+
+void put(void** slot, void* what) {
+    DWORD old = 0;
+    if (VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old)) {
+        *slot = what;
+        VirtualProtect(slot, sizeof(*slot), old, &old);
+    }
+}
+
+LONG text(const wchar_t* what, ULONG length, ULONG out) {
+    const UINT32 need = UINT32(wcslen(what)) + 1;
+    UINT32& have = *reinterpret_cast<UINT32*>(length);
+    const bool fits = have >= need && out;
+    have = need;
+    if (!fits) return ERROR_INSUFFICIENT_BUFFER;
+    wcscpy_s(reinterpret_cast<wchar_t*>(out), need, what);
+    return ERROR_SUCCESS;
+}
+
+template <int M, int Q>
+LONG WINAPI answer(ULONG a, ULONG b, ULONG c, ULONG d, ULONG e, ULONG f, ULONG g, ULONG h) {
+    Question& q = gQuestions[M][Q];
+    const UINT32 had = Q <= 1 && readable(a) ? *reinterpret_cast<UINT32*>(a) : Q == 2 && readable(b) ? *reinterpret_cast<UINT32*>(b) : 0;
+    LONG got = reinterpret_cast<LONG(WINAPI*)(ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG)>(q.was)(a, b, c, d, e, f, g, h);
+    // (A delay-loaded function's first call writes the function itself over this one.)
+    if (*q.slot != q.mine) {
+        q.was = *q.slot;
+        put(q.slot, q.mine);
+    }
+    const wchar_t* asked = (Q == 2 || (Q >= 5 && Q <= 7)) && readable(a) ? reinterpret_cast<const wchar_t*>(a) : L"";
+    const wchar_t* said = L"";
+    if (!got && Q <= 1 && readable(b)) said = reinterpret_cast<const wchar_t*>(b);
+    if (!got && (Q == 2 || Q == 7) && readable(c)) said = reinterpret_cast<const wchar_t*>(c);
+    say("%s asks %s(0x%lx, 0x%lx, 0x%lx, 0x%lx) %ls: 0x%lx %ls", M ? "XAML" : "MRT", q.name, a, b, c, d, asked, got, said);
+    if (got && got != ERROR_INSUFFICIENT_BUFFER) {
+        LONG now = got;
+        if (Q <= 1 && readable(a)) {
+            *reinterpret_cast<UINT32*>(a) = had;
+            now = text(Q ? kFamily : kFull, a, b);
+        } else if (Q == 2 && readable(b)) {
+            wchar_t exe[MAX_PATH] = {};
+            GetModuleFileNameW(nullptr, exe, MAX_PATH);
+            *wcsrchr(exe, L'\\') = 0;
+            *reinterpret_cast<UINT32*>(b) = had;
+            now = text(exe, b, c);
+        } else if (Q == 5 && readable(b)) {
+            *reinterpret_cast<int*>(b) = 2;
+            now = ERROR_SUCCESS;
+        }
+        if (now != got) say("  answered here: 0x%lx", now);
+        got = now;
+    }
+    return got;
+}
+
+template <int M, int... Q>
+void askHere(const wchar_t* module, std::integer_sequence<int, Q...>) {
+    void* mine[] = {reinterpret_cast<void*>(&answer<M, Q>)...};
+    char* base = reinterpret_cast<char*>(GetModuleHandleW(module));
+    if (!base) return say("%ls is not loaded", module);
+    auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    int found = 0;
+    auto table = [&](DWORD names, DWORD slots) {
+        auto n = reinterpret_cast<IMAGE_THUNK_DATA*>(base + names);
+        auto at = reinterpret_cast<void**>(base + slots);
+        for (; n->u1.AddressOfData; n++, at++) {
+            if (IMAGE_SNAP_BY_ORDINAL(n->u1.Ordinal)) continue;
+            const char* name = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + n->u1.AddressOfData)->Name;
+            for (int q = 0; q < kQuestions; q++)
+                if (!strcmp(name, kAsked[q])) {
+                    gQuestions[M][q] = {kAsked[q], at, *at, mine[q]};
+                    put(at, mine[q]);
+                    found++;
+                }
+        }
+    };
+    auto dir = nt->OptionalHeader.DataDirectory;
+    if (DWORD rva = dir[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress)
+        for (auto d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + rva); d->Name; d++) table(d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk, d->FirstThunk);
+    if (DWORD rva = dir[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT].VirtualAddress)
+        for (auto d = reinterpret_cast<IMAGE_DELAYLOAD_DESCRIPTOR*>(base + rva); d->DllNameRVA; d++) table(d->ImportNameTableRVA, d->ImportAddressTableRVA);
+    say("%ls: %d questions answered here", module, found);
+}
+
+void giveIdentity() {
+    try {
+        auto factory = get_activation_factory<Windows::ApplicationModel::Resources::Core::ResourceManager>();
+        askHere<0>(L"MrmCoreR.dll", std::make_integer_sequence<int, kQuestions>{});
+        askHere<1>(L"Windows.UI.Xaml.dll", std::make_integer_sequence<int, kQuestions>{});
+        auto current = Windows::ApplicationModel::Resources::Core::ResourceManager::Current();
+        say("RESOURCE MANAGER WORKS, main map %ls", current.MainResourceMap().Uri().ToString().c_str());
+    } catch (hresult_error const& e) {
+        say("resource manager: 0x%08x %ls", unsigned(e.code().value), e.message().c_str());
+    }
+}
+
 struct App : WX::ApplicationT<App, WX::Markup::IXamlMetadataProvider> {
     App() {
         say("Application made");
         openLog();
+        giveIdentity();
         UnhandledException([](auto&&, WX::UnhandledExceptionEventArgs const& e) {
             say("unhandled: 0x%08x %ls", unsigned(e.Exception().value), e.Message().c_str());
         });

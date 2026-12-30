@@ -92,6 +92,10 @@ LONG CALLBACK onException(EXCEPTION_POINTERS* e) {
     name(reinterpret_cast<void*>(e->ContextRecord->Lr), from);
     say("exception 0x%08lx at %s, called from %s, with 0x%lx 0x%lx", x->ExceptionCode, at, from,
         x->NumberParameters > 0 ? ULONG(x->ExceptionInformation[0]) : 0, x->NumberParameters > 1 ? ULONG(x->ExceptionInformation[1]) : 0);
+    if (x->ExceptionCode == 0xE06D7363 && x->NumberParameters >= 3 && x->ExceptionInformation[1]) {
+        const ULONG* o = reinterpret_cast<const ULONG*>(x->ExceptionInformation[1]);
+        say("  thrown: 0x%lx 0x%lx 0x%lx 0x%lx", o[0], o[1], o[2], o[3]);
+    }
     // The return addresses the stack holds: each odd word that points behind a BL or BLX of a module's code.
     const ULONG* sp = reinterpret_cast<const ULONG*>(e->ContextRecord->Sp);
     MEMORY_BASIC_INFORMATION stack{}, code{};
@@ -378,6 +382,16 @@ LONG WINAPI answer(ULONG a, ULONG b, ULONG c, ULONG d, ULONG e, ULONG f, ULONG g
     if (!got && Q <= 1 && readable(b)) said = reinterpret_cast<const wchar_t*>(b);
     if (!got && (Q == 2 || Q == 7) && readable(c)) said = reinterpret_cast<const wchar_t*>(c);
     say("%s asks %s(0x%lx, 0x%lx, 0x%lx, 0x%lx) %ls: 0x%lx %ls", M ? "XAML" : "MRT", q.name, a, b, c, d, asked, got, said);
+    if (Q == 3 && readable(a)) {
+        PackageInfo all{};
+        UINT32 size = sizeof(all), one = 0;
+        packages(ULONG(&size), ULONG(&all), ULONG(&one));
+        constexpr UINT32 kId = sizeof(PackageInfo) - offsetof(PackageInfo, idReserved);
+        got = b && *reinterpret_cast<UINT32*>(a) >= kId ? ERROR_SUCCESS : ERROR_INSUFFICIENT_BUFFER;
+        *reinterpret_cast<UINT32*>(a) = kId;
+        if (!got) memcpy(reinterpret_cast<void*>(b), &all.idReserved, kId);
+        say("  answered here: 0x%lx", got);
+    }
     if (Q == 4) {
         got = packages(b, c, d);
         say("  answered here: 0x%lx, one package at %ls", got, folder());

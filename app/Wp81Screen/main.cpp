@@ -91,6 +91,27 @@ LONG CALLBACK onException(EXCEPTION_POINTERS* e) {
     name(reinterpret_cast<void*>(e->ContextRecord->Lr), from);
     say("exception 0x%08lx at %s, called from %s, with 0x%lx 0x%lx", x->ExceptionCode, at, from,
         x->NumberParameters > 0 ? ULONG(x->ExceptionInformation[0]) : 0, x->NumberParameters > 1 ? ULONG(x->ExceptionInformation[1]) : 0);
+    // The return addresses the stack holds: each odd word that points behind a BL or BLX of a module's code.
+    const ULONG* sp = reinterpret_cast<const ULONG*>(e->ContextRecord->Sp);
+    MEMORY_BASIC_INFORMATION stack{}, code{};
+    if (!VirtualQuery(sp, &stack, sizeof(stack))) return EXCEPTION_CONTINUE_SEARCH;
+    const ULONG* end = reinterpret_cast<const ULONG*>(static_cast<char*>(stack.BaseAddress) + stack.RegionSize);
+    std::string line;
+    int found = 0;
+    for (; sp < end && found < 45; sp++) {
+        if (!(*sp & 1) || *sp < 0x10000) continue;
+        char* to = reinterpret_cast<char*>(*sp - 1);
+        if (!VirtualQuery(to - 4, &code, sizeof(code)) || code.State != MEM_COMMIT || code.Type != MEM_IMAGE || !(code.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) continue;
+        const USHORT a = reinterpret_cast<USHORT*>(to)[-2], b = reinterpret_cast<USHORT*>(to)[-1];
+        if (!((a & 0xF800) == 0xF000 && (b & 0xC000) == 0xC000) && (b & 0xFF87) != 0x4780) continue;
+        name(to, at);
+        line += std::string(" ") + at;
+        if (++found % 6 == 0) {
+            say("  stack:%s", line.c_str());
+            line.clear();
+        }
+    }
+    if (!line.empty()) say("  stack:%s", line.c_str());
     return EXCEPTION_CONTINUE_SEARCH;
 }
 

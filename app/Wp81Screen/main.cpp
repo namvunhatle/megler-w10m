@@ -34,6 +34,7 @@ namespace WX = winrt::Windows::UI::Xaml;
 namespace {
 
 std::wstring gLog;
+std::string gEarly;  // said before the local folder could be asked for: Windows Phone 8.1 answers once the app runs
 
 void say(const char* format, ...) {
     char line[600];
@@ -43,6 +44,10 @@ void say(const char* format, ...) {
     va_end(ap);
     if (n < 0 || n > int(sizeof(line)) - 2) n = int(strlen(line));
     line[n++] = '\n';
+    if (gLog.empty()) {
+        gEarly.append(line, size_t(n));
+        return;
+    }
     for (int i = 0; i < 100 && !gLog.empty(); i++) {
         HANDLE f = CreateFile2(gLog.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, OPEN_ALWAYS, nullptr);
         if (f == INVALID_HANDLE_VALUE) {
@@ -53,6 +58,19 @@ void say(const char* format, ...) {
         WriteFile(f, line, DWORD(n), &wrote, nullptr);
         CloseHandle(f);
         return;
+    }
+}
+
+void openLog() {
+    if (!gLog.empty()) return;
+    try {
+        gLog = std::wstring(Windows::Storage::ApplicationData::Current().LocalFolder().Path()) + L"\\screen.log";
+        DeleteFileW(gLog.c_str());
+        std::string early;
+        early.swap(gEarly);
+        if (!early.empty()) say("%s(the log opens)", early.c_str());
+    } catch (hresult_error const& e) {
+        say("no local folder yet: 0x%08x", unsigned(e.code().value));
     }
 }
 
@@ -90,6 +108,7 @@ struct GlesView : implements<GlesView, IFrameworkViewSource, IFrameworkView> {
     void Run() {
         CoreWindow window = CoreWindow::GetForCurrentThread();
         window.Activate();
+        openLog();
         deviceLevel();
         if (!draw(window)) say("NOT DRAWN");
         while (!closed) window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessOneAndAllPending);
@@ -224,8 +243,12 @@ struct GlesView : implements<GlesView, IFrameworkViewSource, IFrameworkView> {
 };
 
 struct App : WX::ApplicationT<App, WX::Markup::IXamlMetadataProvider> {
-    App() { say("Application made"); }
+    App() {
+        say("Application made");
+        openLog();
+    }
     void OnLaunched(Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&) {
+        openLog();
         say("OnLaunched");
         try {
             WX::Controls::StackPanel panel;
@@ -262,18 +285,18 @@ struct App : WX::ApplicationT<App, WX::Markup::IXamlMetadataProvider> {
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     init_apartment(apartment_type::multi_threaded);
     std::string mode;
-    try {
-        gLog = std::wstring(Windows::Storage::ApplicationData::Current().LocalFolder().Path()) + L"\\screen.log";
-        DeleteFileW(gLog.c_str());
-        std::wstring package(Windows::ApplicationModel::Package::Current().InstalledLocation().Path());
-        FILE* f = nullptr;
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring path(exe);
+    path = path.substr(0, path.rfind(L'\\') + 1) + L"mode.txt";
+    HANDLE f = CreateFile2(path.c_str(), GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
         char b[32] = {};
-        if (!_wfopen_s(&f, (package + L"\\mode.txt").c_str(), L"rb") && f) {
-            mode.assign(b, fread(b, 1, 31, f));
-            fclose(f);
-        }
-    } catch (hresult_error const&) {
+        DWORD got = 0;
+        if (ReadFile(f, b, 31, &got, nullptr)) mode.assign(b, got);
+        CloseHandle(f);
     }
+    openLog();
     say("mode %s", mode.c_str());
     try {
         if (mode.rfind("xaml", 0) == 0) WX::Application::Start([](auto&&) { make<App>(); });

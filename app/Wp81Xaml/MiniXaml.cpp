@@ -1060,7 +1060,12 @@ Element* under(Element& e, float x, float y) {
 void showKeyboard(bool on) {
     try {
         auto pane = winrt::Windows::UI::ViewManagement::InputPane::GetForCurrentView();
-        auto control = pane.try_as<winrt::Windows::UI::ViewManagement::IInputPaneControl>();
+        // (Windows Phone 8.1's IInputPaneControl became Windows 10's IInputPane2, with the same two methods.)
+        winrt::Windows::UI::ViewManagement::IInputPane2 control{nullptr};
+        static const winrt::guid ids[] = {winrt::guid_of<winrt::Windows::UI::ViewManagement::IInputPaneControl>(),
+                                          winrt::guid_of<winrt::Windows::UI::ViewManagement::IInputPane2>()};
+        for (auto& id : ids)
+            if (!control) winrt::get_unknown(pane)->QueryInterface(id, winrt::put_abi(control));
         const bool ok = control && (on ? control.TryShow() : control.TryHide());
         say(std::string("keyboard: ") + (on ? "show " : "hide ") + (ok ? "ok" : "refused"));
     } catch (const winrt::hresult_error& e) {

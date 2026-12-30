@@ -15487,7 +15487,7 @@ static void test_stack_region_guest(mg_lib *lib)
     CHECK_INT(threads(1, 320 * kb, 320 * kb, 0, NULL, &lo3, &size3), 0);
     if (mg_pthread_stack_cap() && sizeof(void *) == 4) {
         CHECK(size2 < 640 * kb && size2 >= (size_t)mg_pthread_stack_cap() * kb && size2 <= ((size_t)mg_pthread_stack_cap() + 64) * kb);
-        CHECK(mg_pthread_stack_cap_said(capped, sizeof(capped)) > 0 && strstr(capped, "libt_basic.so") != NULL);
+        CHECK(mg_pthread_stack_cap_said(capped, sizeof(capped)) > 0 && strstr(capped, mg_ld_lib_name(lib)) != NULL);
     }
     CHECK(size3 >= 320 * kb && size3 < 640 * kb);
     CHECK_INT(FN(lib, int (*)(int, int), "t_stack_churn")(20, 64), 20 * 16 + 64);
@@ -17070,6 +17070,11 @@ static void refused_sink(int level, const char *line, void *user)
 static void test_refused_report(mg_lib *lib, bool thumb)
 {
     void *fn = SYM(lib, "t_refused");
+    bool translated = false;
+#if MG_ARCH_ARM32 && defined(MEGLER_WP81)
+    /* The ARM fixture's udf #0x1234 is translated to Thumb udf #4. */
+    translated = !thumb && fn && mg_rd32(fn) == 0xE51FF004u;
+#endif
     bool faulted = false;
     say("the crash report of an instruction the processor refuses, %s: the code's bytes around it", thumb ? "Thumb-2" : "ARM mode");
     CHECK(fn != NULL);
@@ -17083,9 +17088,9 @@ static void test_refused_report(mg_lib *lib, bool thumb)
     (void)mg_jni_call_native_guarded(fn, NULL, "()I", NULL, &faulted);
     mg_log_set_sink(g_small_pc_before, g_small_pc_before_user);
     CHECK(faulted);
-    CHECK(strstr(g_refused_report, thumb ? "\n  the code there (Thumb), the refused instruction after the bar:"
+    CHECK(strstr(g_refused_report, (thumb || translated) ? "\n  the code there (Thumb), the refused instruction after the bar:"
                                          : "\n  the code there (ARM), the refused instruction after the bar:") != NULL);
-    CHECK(strstr(g_refused_report, thumb ? " | 42 de " : " | f4 23 f1 e7 ") != NULL);
+    CHECK(strstr(g_refused_report, thumb ? " | 42 de " : translated ? " | 04 de " : " | f4 23 f1 e7 ") != NULL);
     if (!strstr(g_refused_report, " | ")) say("  %s", g_refused_report[0] ? g_refused_report : "(no report)");
 }
 
@@ -17173,6 +17178,16 @@ static void test_shadow(void)
     for (i = 0; i < MG_COUNT(g_shadow_shapes); i++)
         for (k = 0; k < SHADOW_ARGS; k++)
             g_shadow_shape[i][k] = !strcmp(g_shadow_shapes[i], "sh_a_svc") ? 0 : shadow_tp(i) ? (u32)(mg_addr)mg_guest_tp_get() : FN(plain, u32 (*)(int), g_shadow_shapes[i])(k);
+#if defined(MEGLER_WP81)
+    /* sh_a_lr sums LR minus the return address for two calls. The plain
+       library now returns in Thumb both times. The shadow keeps ARM LR. */
+    for (i = 0; i < MG_COUNT(g_shadow_shapes); i++)
+        if (!strcmp(g_shadow_shapes[i], "sh_a_lr") && mg_rd32(SYM(plain, "sh_a_lr")) == 0xE51FF004u)
+            for (k = 0; k < SHADOW_ARGS; k++) {
+                CHECK_INT(g_shadow_shape[i][k], 2);
+                g_shadow_shape[i][k] -= 2;
+            }
+#endif
     for (i = 0; i < MG_COUNT(g_shadow_works); i++)
         for (k = 0; k < SHADOW_SEEDS; k++) g_shadow_work[i][k] = FN(plain, u32 (*)(u32, u8 *, u32), g_shadow_works[i])((u32)k * 77 + 1, mem, 1500);
     {
@@ -19584,8 +19599,6 @@ static void test_guest(const char *libdir, const char *scratch)
     mg_ld_stats st;
     u64 images;
     char *system_dir = mg_sprintf("%s/system", libdir);
-    mg_ld_add_search_dir(libdir);
-    mg_fs_mount("/scratch", scratch);
     /* The system's libc.so, where tools/build-guest.sh built it, as an app's Android root has it: loaded before the first
        library, to which (and to every one after it) the C library's imports are bound (test_system_libc). */
     mg_ld_add_runtime_dir(system_dir);
@@ -19756,7 +19769,7 @@ static void test_guest(const char *libdir, const char *scratch)
                         CHECK_INT(MG_GFN(int (*)(void), (mg_addr)(copy + (a - lo)) | thumb)(), 4242);
                         /* (A byte before the original t_svc_literal's trap changed, and put back after.) */
                         for (k = 0; k < 16 && trap < 0; k += 2)
-                            if (j == 0 ? mg_rd16(b + k) == 0xDEA6 : mg_rd32(b + k) == 0xE7F00AF6u) trap = k;
+                            if ((j == 0 || mg_rd32(b) == 0xE51FF004u) ? mg_rd16(b + k) == 0xDEA6 : mg_rd32(b + k) == 0xE7F00AF6u) trap = k;
                         CHECK(trap > 0);
                         if (trap > 0 && mg_mem_protect(page, 2 * MG_PAGE, MG_PROT_RWX)) {
                             was = b[trap - 1];
@@ -19775,7 +19788,7 @@ static void test_guest(const char *libdir, const char *scratch)
                             u8 *alone = mem + 0x8000;
                             int at = -1;
                             for (k = 0; k < 16 && at < 0; k += 2)
-                                if (j == 0 ? mg_rd16(a + k) == 0xDEA6 : mg_rd32(a + k) == 0xE7F00AF6u) at = k;
+                                if ((j == 0 || mg_rd32(a) == 0xE51FF004u) ? mg_rd16(a + k) == 0xDEA6 : mg_rd32(a + k) == 0xE7F00AF6u) at = k;
                             CHECK(at > 0);
                             memcpy(alone, a - 32, 64);
                             mg_icache_flush(alone, 64);
@@ -19965,6 +19978,23 @@ static void test_guest(const char *libdir, const char *scratch)
 }
 
 #if MG_ARCH_ARM32
+#if defined(MEGLER_WP81) && !MG_HOST_WINDOWS
+/* Isolated loader regression for the Linux cross-build. The fixture uses
+   mov lr, pc + b, then two indirect calls into the same ARM leaf. */
+static void test_a2t_calls(void)
+{
+    mg_lib *lib = mg_ld_load("libt_shadow_plain.so");
+    int i;
+    bool ready = lib && mg_ld_init(lib);
+    CHECK(ready);
+    if (!ready) return;
+    for (i = 0; i < 24; i++) {
+        u32 x = (u32)i + (i < 10 ? 0x10001u : 0x20002u);
+        CHECK_INT(FN(lib, u32 (*)(int), "sh_a_conds")(i), x * (x & 1 ? 3 : 9) * 27);
+    }
+}
+#endif
+
 /*
  * The same library built in ARM mode, run as it is. Last of all: on a host
  * that does not keep a thread in ARM state this is where the process ends,
@@ -23092,6 +23122,9 @@ int mg_tests_run(const char *libdir, const char *scratch, mg_test_sink sink, voi
         GROUP("suspend_arm", test_suspend_arm());
 #endif
         if (libdir) {
+            /* (So that a group after `guest` can be run alone, MG_TESTS_ONLY.) */
+            mg_ld_add_search_dir(libdir);
+            mg_fs_mount("/scratch", scratch);
             GROUP("guest", test_guest(libdir, scratch));
             GROUP("text_from_file", test_text_from_file(libdir, scratch));
             GROUP("text_placed", test_text_placed(libdir, scratch));
@@ -23099,6 +23132,9 @@ int mg_tests_run(const char *libdir, const char *scratch, mg_test_sink sink, voi
             GROUP("app", test_app(libdir));
             GROUP("dvm", test_dvm(libdir, scratch, true));
 #if MG_ARCH_ARM32
+#if defined(MEGLER_WP81) && !MG_HOST_WINDOWS
+            GROUP("a2t_calls", test_a2t_calls());
+#endif
             GROUP("guest_arm", test_guest_arm(scratch));
 #else
             GROUP("guest_packed", test_guest_packed(scratch));

@@ -29,7 +29,7 @@ typedef struct em {
     int nabs;
     int abs_at[4];       /* halfword indices of words with an address of the library's own */
     bool falls;          /* goes on at the next instruction */
-    int svc_at;
+    int nsvc, svc_at[2];  /* an entry piece may hold two system calls */
     const u8 *flags;     /* per word of [lo, hi), or NULL */
     const struct entry *ent;     /* the functions rewritten, by address */
     u32 nent;
@@ -588,7 +588,7 @@ static void do_ldm(em *e, u32 w)
 /* Registers named in the usual fields that must not be sp or pc. */
 static bool plain(u32 r) { return r != 13 && r != 15; }
 
-static void do_media(em *e, u32 w)
+static void do_media(em *e, u32 w, u32 v)
 {
     const u32 op1 = w >> 20 & 31, op2 = w >> 5 & 7, a = w >> 16 & 15, d = w >> 12 & 15, s = w >> 8 & 15, m = w & 15;
     if (op1 >= 0x18) {
@@ -596,6 +596,12 @@ static void do_media(em *e, u32 w)
         if ((op1 & 0x1E) == 0x1A && (op2 & 3) == 2) { e32(e, 0xF3400000u | m << 16 | (w >> 9 & 7) << 12 | d << 8 | (w >> 7 & 3) << 6 | (w >> 16 & 31)); goto chk; }   /* sbfx */
         if ((op1 & 0x1E) == 0x1E && (op2 & 3) == 2) { e32(e, 0xF3C00000u | m << 16 | (w >> 9 & 7) << 12 | d << 8 | (w >> 7 & 3) << 6 | (w >> 16 & 31)); goto chk; }   /* ubfx */
         if ((op1 & 0x1E) == 0x1C && (op2 & 3) == 0) {                                                                                                                   /* bfi, bfc */
+            /* Clang aligns the stack with bfc sp, #0, #n. Use the same
+               scratch-register sequence as bic sp, sp, #(2^n - 1). */
+            if (d == 13 && m == 15 && !(w >> 7 & 31) && (w >> 16 & 31) < 8) {
+                do_dp(e, 0xE3CDD000u | ((2u << (w >> 16 & 31)) - 1), v);
+                return;
+            }
             if (!plain(d) || m == 13 || (w >> 16 & 31) < (w >> 7 & 31)) goto bad;
             e32(e, 0xF3600000u | m << 16 | (w >> 9 & 7) << 12 | d << 8 | (w >> 7 & 3) << 6 | (w >> 16 & 31));
             return;
@@ -940,7 +946,7 @@ static void one(em *e, u32 w, u32 v, bool placed)
         do_dp(e, w, v);
         break;
     case 3:
-        if (w >> 4 & 1) { do_media(e, w); break; }
+        if (w >> 4 & 1) { do_media(e, w, v); break; }
         /* fall through */
     case 2: {
         mem x;
@@ -956,9 +962,20 @@ static void one(em *e, u32 w, u32 v, bool placed)
     case 7:
         if (w >> 24 & 1) {
             if (w & 0xFFFFFF) { e->bad = true; break; }
-            e->svc_at = e->n;
+            if (e->nsvc == 2) { e->bad = true; break; }
+            if (e->t->svc_entry) {
+                /* Same contract as lead_out_svc. The no-stack fallback
+                   returns to LR+4, where the registered Thumb trap lives. */
+                e32(e, 0xE92D5000u);                  /* push.w {ip, lr} */
+                e_const(e, 12, e->t->svc_entry);
+                e16(e, 0x47E0);                       /* blx ip */
+                e16(e, 0xE001);                       /* b pop */
+                e16(e, 0xBF00);
+            }
+            e->svc_at[e->nsvc++] = e->n;
             e16(e, 0xDF00);
-            if (placed) e16(e, 0xBF00);
+            if (e->t->svc_entry) e32(e, 0xE8BD5000u); /* pop.w {ip, lr} */
+            else if (placed) e16(e, 0xBF00);
         } else do_coproc(e, w, v);
         break;
     }
@@ -977,7 +994,6 @@ static void em_start(em *e, mg_a2t *t, const u8 *flags, u32 at)
     memset(e, 0, sizeof(*e));
     e->t = t;
     e->at = at;
-    e->svc_at = -1;
     e->flags = flags;
 }
 static void em_write(mg_a2t *t, const em *e, u32 at)
@@ -985,7 +1001,7 @@ static void em_write(mg_a2t *t, const em *e, u32 at)
     int i;
     for (i = 0; i < e->n; i++) mg_wr16(t->base + (i32)(at + (u32)i * 2), e->h[i]);
     for (i = 0; i < e->nabs; i++) t->absolute(t->ctx, at + (u32)e->abs_at[i] * 2);
-    if (e->svc_at >= 0) t->svc(t->ctx, at + (u32)e->svc_at * 2);
+    for (i = 0; i < e->nsvc; i++) t->svc(t->ctx, at + (u32)e->svc_at[i] * 2);
 }
 
 u32 mg_a2t_one(mg_a2t *t, u32 w, u32 v, u32 at, u8 *out)
@@ -1204,7 +1220,13 @@ static int follow(finder *f, u32 at, u32 *callees, u32 *ncallees, u32 cap)
                 } else if (to != at && (has(t->starts, t->nstarts, to) || !in_sections(t, to) || is_plt(t, to))) {
                     if (*ncallees < cap) callees[(*ncallees)++] = to;                   /* a call in the last place */
                 } else go(f, to, past);
-                if (!(w >> 24 & 1) && cond == 14) break;
+                if (!(w >> 24 & 1) && cond == 14) {
+                    /* mov lr, pc followed by B also returns at v+4. The generated
+                       LR has its Thumb bit set, so the continuation must be translated. */
+                    if (v >= t->lo + 4 && rd32(t, v - 4) == 0xE1A0E00Fu && (*fl(f, v - 4) & F_INSN))
+                        go(f, v + 4, 1);
+                    break;
+                }
             } else if ((w & 0xFE000000u) == 0xFA000000u || (cond == 14 && (w & 0x0FFFFFF0u) == 0x012FFF30u)) {
                 if (*fl(f, v) & F_NORETURN) break;
                 past = v;
@@ -1383,7 +1405,7 @@ static void rewrite(finder *f)
 void mg_a2t_run(mg_a2t *t)
 {
     finder f;
-    u32 i, v, sure, callees[512], n = 0, *weak = NULL, nweak = 0, cweak = 0;
+    u32 i, v, sure, callees[512], n = 0;
     memset(&f, 0, sizeof(f));
     memset(&t->stats, 0, sizeof(t->stats));
     t->lo = MG_ALIGN_UP(t->lo, 4);
@@ -1399,16 +1421,15 @@ void mg_a2t_run(mg_a2t *t)
         const u32 h = mg_rd16(t->base + v);
         u32 to;
         if ((h >> 11) >= 0x1D) {
-            if ((to = blx_target(t, v)) != 0 && in_sections(t, v & ~3u) && in_sections(t, to)) push(&weak, &nweak, &cweak, to);
+            if ((to = blx_target(t, v)) != 0 && in_sections(t, v & ~3u) && in_sections(t, to)) root(&f, to);
             v += (v + 4 < t->hi && has(t->thumb, t->nthumb, v + 2)) ? 2 : 4;
         } else v += 2;
     }
     /* (In every word of its own: the walk above is out of step after a literal pool.) */
     for (v = t->lo; v + 8 <= t->hi; v += 4) {
         const u32 w = rd32(t, v);
-        if ((w == 0x46C04778u || w == 0xBF004778u || w == 0xE7FD4778u) && in_sections(t, v)) push(&weak, &nweak, &cweak, v + 4);
+        if ((w == 0x46C04778u || w == 0xBF004778u || w == 0xE7FD4778u) && in_sections(t, v)) root(&f, v + 4);
     }
-    for (i = 0; i < nweak; i++) root(&f, weak[i]);
     for (i = 0; i < t->nmaybe; i++) if (has(t->starts, t->nstarts, t->maybe[i])) root(&f, t->maybe[i]);
     for (i = 0; i < f.nroots; i++) {
         const u32 at = f.roots[i];
@@ -1466,7 +1487,6 @@ void mg_a2t_run(mg_a2t *t)
     free(f.work);
     free(f.seen);
     free(f.roots);
-    free(weak);
 }
 
 static int by_value(const void *a, const void *b)
@@ -1480,6 +1500,10 @@ void mg_a2t_library(mg_a2t *t, const mg_a2t_elf *l)
     u32 *starts = NULL, nstarts = 0, cstarts = 0, *thumb = NULL, nthumb = 0, cthumb = 0;
     u32 *arm = NULL, narm = 0, carm = 0, *maybe = NULL, nmaybe = 0, cmaybe = 0, i, v;
     int k;
+    /* These tables can have thousands of entries. Reserve once from their
+       known bounds instead of repeatedly growing them while loading. */
+    if (l->nexidx && (starts = (u32 *)calloc(l->nexidx, sizeof(u32)))) cstarts = l->nexidx;
+    if (l->symtab && l->nsyms && (thumb = (u32 *)calloc(l->nsyms, sizeof(u32)))) cthumb = l->nsyms;
     for (i = 0; i < l->nexidx; i++) {
         const u32 at = (u32)(l->exidx + 8 * i - t->base);
         const u32 w = mg_rd32(l->exidx + 8 * i);

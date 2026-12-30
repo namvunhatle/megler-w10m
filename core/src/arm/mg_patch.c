@@ -1699,7 +1699,13 @@ u32 mg_patch_env(const mg_lib *lib)
     char flag[96];
     if (g_trap_svc < 0) g_trap_svc = mg_flag("trap-svc") ? 1 : 0;
     snprintf(flag, sizeof(flag), "no-plt-rewrite-%s", lib->name);
-    return (g_trap_svc > 0 ? 1u : 0u) | (g_far_only ? 2u : 0u) | (mg_flag("no-plt-rewrite") || mg_flag(flag) ? 4u : 0u);
+    /* Translated code and its original must not share a cached text. */
+#if defined(MEGLER_WP81)
+    const u32 translated = mg_flag("no-a2t") ? 0u : 8u;
+#else
+    const u32 translated = 0;
+#endif
+    return translated | (g_trap_svc > 0 ? 1u : 0u) | (g_far_only ? 2u : 0u) | (mg_flag("no-plt-rewrite") || mg_flag(flag) ? 4u : 0u);
 }
 
 /*
@@ -1844,7 +1850,9 @@ static void patch_arm_code(mg_lib *lib, u8 *seg, size_t size)
     mg_a2t_elf elf;
     u32 data[16][2];
     int i, n = 0;
-    if (mg_flag("no-a2t")) return;
+    const u32 before_svc = lib->stats.svc_sites;
+    /* The far-only test deliberately exercises the original ARM patcher. */
+    if (g_far_only || mg_flag("no-a2t")) return;
     if (g_trap_svc < 0) g_trap_svc = mg_flag("trap-svc") ? 1 : 0;
     for (i = 0; i < lib->phnum && n < 16; i++) {
         const ElfW(Phdr) *p = &lib->phdr[i];
@@ -1865,6 +1873,7 @@ static void patch_arm_code(mg_lib *lib, u8 *seg, size_t size)
     t.absolute = a2t_absolute;
     t.tp = a2t_tp;
     t.svc = a2t_svc;
+    if (lib->go && !g_trap_svc) t.svc_entry = (u32)(mg_addr)mg_stub(MG_STUB_SVC_ENTRY);
     memset(&elf, 0, sizeof(elf));
     elf.symtab = (const u8 *)lib->symtab;
     elf.nsyms = lib->nsyms;
@@ -1874,7 +1883,19 @@ static void patch_arm_code(mg_lib *lib, u8 *seg, size_t size)
     elf.ndata = n;
     elf.vmax = (u32)lib->vmax;
     elf.init = (u32)lib->init_fn;
+    /* Literal loads may move to an island. Find their kernel helper words while
+       the original PC-relative references are still visible to loaded_by_code. */
+    {
+        size_t j;
+        for (j = word_next(seg, (size_t)(MG_ALIGN_UP((mg_addr)seg, 4) - (mg_addr)seg), size);
+             j + 4 <= size; j = word_next(seg, j + 4, size))
+            if (mg_rd32(seg + j) >> 8 == 0xFFFF0Fu) patch_kuser_word(lib, seg, size, j);
+    }
     mg_a2t_library(&t, &elf);
+    if (t.svc_entry && lib->stats.svc_sites != before_svc) {
+        lib->stats.svc_led_out += lib->stats.svc_sites - before_svc;
+        mg_tls_syscall_stacks();
+    }
     if (t.stats.functions || t.stats.failed)
         mg_info("ld: %s: %u ARM functions rewritten in Thumb (%u instructions, %u in the island); %u left ARM, %u failed",
                 lib->name, (unsigned)t.stats.functions, (unsigned)t.stats.instructions, (unsigned)t.stats.pieces,

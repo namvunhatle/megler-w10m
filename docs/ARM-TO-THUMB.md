@@ -113,3 +113,26 @@ Under qemu-arm an ARM function runs natively, so the test for the translator is
 differential: run each function of a real ARM library (the OpenSSL build already
 used by the loader's tests has 3885) natively and translated, on the same inputs,
 and compare results and memory. `mg_tests --load` is the place to hang it.
+
+## Local WP8.1 loader tests on Linux
+
+Run from the repository root with GNU Make, qemu-arm-static, and a Python environment
+containing ziglang (set PYTHON on the make command line if needed). Use an existing
+ARM guest fixture directory and the local Android runtime, outside the repository.
+
+```sh
+W="$HOME/Work/mi4win10/port81/tmp_megler"
+G="$W/core_52791305605/guest"
+M=tools/wp81/a2t/local.mk
+make -j8 -f "$M" GUEST="$G" GROUPS=a2t_calls test
+make -j8 -f "$M" RUNTIME="$W/w10m_1035/ra/android/lib" tls
+make -j8 -f "$M" GUEST="$G" GROUPS=guest,a2t_calls,guest_arm test
+make -j8 -f "$M" GUEST="$G" GROUPS=guest,a2t_calls,guest_arm FLAGS=no-a2t test
+```
+
+The two full runs use separate scratch directories. Compare individual failures,
+since QEMU's memory mapping and signal behaviour can cause failures in both runs.
+The test build uses 64 KB views and fills neighbouring pages together. On a host
+with 16 KB pages it also wraps realloc to avoid QEMU's failing mremap path.
+These options only affect the local Linux tests. The tls target loads the libraries
+and runs the core's built-in function checks. Test HTTPS separately on the phone.

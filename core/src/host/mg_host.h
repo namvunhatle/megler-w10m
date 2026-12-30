@@ -258,7 +258,7 @@ MG_HOSTAPI void *mg_section_unmap_reserve(void *base, size_t size);
 /* Whether such views run code here: probed once (Windows: an app container may refuse executable views), and said. */
 MG_HOSTAPI bool mg_section_code_views(void);
 /* What a view's address, offset and size are multiples of: Windows' allocation granularity, a page elsewhere. */
-#if MG_HOST_WINDOWS
+#if MG_HOST_WINDOWS || defined(MG_TEST_WP81_VIEWS)
 #define MG_VIEW_GRANULE 65536u
 #else
 #define MG_VIEW_GRANULE MG_PAGE

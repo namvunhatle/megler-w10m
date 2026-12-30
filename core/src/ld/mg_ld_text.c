@@ -964,6 +964,10 @@ static u8 *window(mg_ld_text *t, u64 off)
  */
 #if defined(__QNXNTO__)
 enum { RUN = 16 };
+#elif defined(MG_TEST_WP81_VIEWS)
+/* QEMU on 16 KB Linux can expose the other three 4 KB pages on the first
+   protection change. Populate adjacent section pages together. */
+enum { RUN = 4 };
 #else
 enum { RUN = 1 };
 #endif

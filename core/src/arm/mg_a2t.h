@@ -39,6 +39,7 @@ typedef struct mg_a2t {
     void (*svc)(void *ctx, u32 at);                                        /* a Thumb svc 0 written at `at` */
     void (*accepted)(void *ctx, u32 v, int why);                           /* for the tests; may be NULL */
     mg_a2t_stats stats;
+    u32 svc_entry; /* Go: Thumb address of the syscall stack switch, or zero for traps */
 } mg_a2t;
 
 void mg_a2t_run(mg_a2t *t);

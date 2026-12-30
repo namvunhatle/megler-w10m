@@ -25,7 +25,7 @@ class A2T(ctypes.Structure):
                 ('code', ctypes.c_void_p), ('ncode', ctypes.c_int), ('starts', ctypes.c_void_p), ('nstarts', ctypes.c_uint32),
                 ('thumb', ctypes.c_void_p), ('nthumb', ctypes.c_uint32), ('arm', ctypes.c_void_p), ('narm', ctypes.c_uint32),
                 ('maybe', ctypes.c_void_p), ('nmaybe', ctypes.c_uint32), ('ctx', ctypes.c_void_p), ('island', ISLAND),
-                ('absolute', ABS), ('tp', TP), ('svc', ABS), ('accepted', ACCEPTED), ('stats', Stats)]
+                ('absolute', ABS), ('tp', TP), ('svc', ABS), ('accepted', ACCEPTED), ('stats', Stats), ('svc_entry', ctypes.c_uint32)]
 
 
 class Elf(ctypes.Structure):

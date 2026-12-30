@@ -1165,12 +1165,24 @@ void makeDevice(WC::CoreWindow const& window) {
     const auto bounds = window.Bounds();
     DXGI_SWAP_CHAIN_DESC1 desc{};
     // (The window is told in view pixels, 480 wide on the Mi 4: the screen has ResolutionScale as many.)
-    const auto display = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView();
-    const float raw = std::max(1.f, int(display.ResolutionScale()) / 100.f);
+    // DisplayInformation is refused a native XAP (E_FAIL): DisplayProperties, Windows Phone 8's, then the screen itself.
+    float raw = 0;
+    try {
+        raw = int(winrt::Windows::Graphics::Display::DisplayProperties::ResolutionScale()) / 100.f;
+        say("resolution scale " + std::to_string(raw));
+    } catch (const winrt::hresult_error& e) {
+        say("resolution scale: " + std::to_string(unsigned(e.code())));
+    }
+    com_ptr<IDXGIOutput> output;
+    DXGI_OUTPUT_DESC screen{};
+    if (SUCCEEDED(adapter->EnumOutputs(0, output.put())) && SUCCEEDED(output->GetDesc(&screen))) {
+        const auto& r = screen.DesktopCoordinates;
+        say("the screen: " + std::to_string(r.right - r.left) + "x" + std::to_string(r.bottom - r.top));
+        if (raw < 1) raw = std::min(r.right - r.left, r.bottom - r.top) / bounds.Width;
+    }
+    if (raw < 1 || raw > 4) raw = 1;
     dev.touch = kWidth / bounds.Width;
     desc.Width = UINT(std::lround(bounds.Width * raw)), desc.Height = UINT(std::lround(bounds.Height * raw));
-    say("window " + std::to_string(bounds.Width) + "x" + std::to_string(bounds.Height) + ", resolution scale " + std::to_string(raw) + ", dpi " +
-        std::to_string(display.LogicalDpi()) + ", raw " + std::to_string(display.RawDpiX()));
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;

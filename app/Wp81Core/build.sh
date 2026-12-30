@@ -22,7 +22,7 @@ CORE=(/TC /std:c11 /W3 "${VIEWS[@]}" "/I$(w "$Z")" "/I$(w "$ROOT/core/third_part
 
 cd "$ROOT"
 mkdir -p "$OUT/lib" "$OUT/stage"
-bash tools/sqlite-fetch.sh
+env -u MSYS2_ARG_CONV_EXCL bash tools/sqlite-fetch.sh
 CORE+=(/DMG_HAVE_SQLITE=1 "/I$(w "$ROOT/build/sqlite")")
 MEGLER_PYTHON=python bash tools/build-dvm-fixtures.sh
 

@@ -1,12 +1,14 @@
 # If ARM-mode code cannot run: translating it to Thumb-2
 
-Not written. This is the design to start from if the device probe's `arm-state` line
-says a thread does not survive in ARM state (see ARCHITECTURE.md, "ARM mode"). If it
-says threads do survive, none of this is needed and ARM libraries run as they are.
+Written for Windows Phone 8.1, which does not keep a thread in ARM state: `core/src/arm/mg_a2t.c`, run by the loader
+on each library there (`arm/mg_patch.c`; the flag `no-a2t` turns it off). Windows 10 Mobile phones tried so far keep ARM
+state and do not use it.
 
-On the one phone tried so far (a Snapdragon 820 on build 15254) threads do survive,
-and the ARM-mode test library passes there. So this is for another phone, if one
-ever says otherwise.
+It differs from the design below in one thing: a function's own address stays an ARM address. Its first two words become
+`ldr pc, [pc, #-4]` and the address of a piece in Thumb, as a PLT entry, so no pointer needs the Thumb bit.
+
+Tests on a PC (unicorn), in `tools/wp81/a2t/`: `fuzz.py` compares single instructions, `lib.py` says what is found and
+refused in real libraries, `run.py` compares libcrypto's own functions before and after.
 
 ## What has to hold
 

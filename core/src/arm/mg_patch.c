@@ -40,6 +40,7 @@
 #include "../ld/mg_ld_internal.h"
 #include "mg_shadow.h"
 #include "mg_stubs.h"
+#include "mg_a2t.h"
 /* (Visual C++'s 32-bit ARM is Windows' alone, which has NEON always, and says so with no name.) */
 #if defined(__ARM_NEON__) || defined(__ARM_NEON) || (MG_ARCH_ARM32 && defined(_MSC_VER))
 #define PATCH_NEON 1
@@ -1809,6 +1810,78 @@ void mg_patch_unpacked(mg_lib *lib, u8 *p, size_t size)
                 (unsigned)lib->stats.unpacked_pages, (unsigned)lib->stats.packed_pages);
 }
 
+/* ------------------------------------------------------- ARM-state functions */
+
+#if defined(MEGLER_WP81)
+/*
+ * Windows Phone 8.1 does not keep a thread in ARM state, so the library's ARM functions are rewritten in Thumb-2 where they
+ * stand (arm/mg_a2t.c). After the PLT, whose entries it leaves; what it cannot find or understand stays ARM's, and its
+ * thread-pointer reads and system calls are patched as ever.
+ */
+static bool a2t_island(void *ctx, u32 near_v, u32 size, u32 reach, u32 *at)
+{
+    mg_lib *lib = (mg_lib *)ctx;
+    u8 *p = mg_island_alloc(lib, (mg_addr)lib->base + near_v, size, reach);
+    if (!p) return false;
+    *at = (u32)((mg_addr)p - (mg_addr)lib->base);
+    return true;
+}
+static void a2t_absolute(void *ctx, u32 at)
+{
+    mg_lib *lib = (mg_lib *)ctx;
+    mg_patch_abs(lib, lib->base + (i32)at);
+}
+static u32 a2t_tp(u8 *out, int reg) { return mg_patch_tp_code(out, true, reg); }
+static void a2t_svc(void *ctx, u32 at)
+{
+    mg_lib *lib = (mg_lib *)ctx;
+    patch_svc_site(lib, lib->base + (i32)at, true, g_trap_svc > 0);
+}
+
+static void patch_arm_code(mg_lib *lib, u8 *seg, size_t size)
+{
+    mg_a2t t;
+    mg_a2t_elf elf;
+    u32 data[16][2];
+    int i, n = 0;
+    if (mg_flag("no-a2t")) return;
+    if (g_trap_svc < 0) g_trap_svc = mg_flag("trap-svc") ? 1 : 0;
+    for (i = 0; i < lib->phnum && n < 16; i++) {
+        const ElfW(Phdr) *p = &lib->phdr[i];
+        if (p->p_type != PT_LOAD || (p->p_flags & PF_X)) continue;
+        data[n][0] = (u32)p->p_vaddr;
+        data[n][1] = (u32)(p->p_vaddr + p->p_filesz);
+        n++;
+    }
+    memset(&t, 0, sizeof(t));
+    t.base = lib->base;
+    t.load = (u32)(mg_addr)lib->base;
+    t.lo = (u32)(seg - lib->base);
+    t.hi = t.lo + (u32)size;
+    t.code = (const u32 (*)[2])lib->code;
+    t.ncode = lib->ncode;
+    t.ctx = lib;
+    t.island = a2t_island;
+    t.absolute = a2t_absolute;
+    t.tp = a2t_tp;
+    t.svc = a2t_svc;
+    memset(&elf, 0, sizeof(elf));
+    elf.symtab = (const u8 *)lib->symtab;
+    elf.nsyms = lib->nsyms;
+    elf.exidx = (const u8 *)lib->exidx;
+    elf.nexidx = (u32)lib->exidx_count;
+    elf.data = (const u32 (*)[2])data;
+    elf.ndata = n;
+    elf.vmax = (u32)lib->vmax;
+    elf.init = (u32)lib->init_fn;
+    mg_a2t_library(&t, &elf);
+    if (t.stats.functions || t.stats.failed)
+        mg_info("ld: %s: %u ARM functions rewritten in Thumb (%u instructions, %u in the island); %u left ARM, %u failed",
+                lib->name, (unsigned)t.stats.functions, (unsigned)t.stats.instructions, (unsigned)t.stats.pieces,
+                (unsigned)(t.stats.refused + t.stats.single), (unsigned)t.stats.failed);
+}
+#endif
+
 void mg_patch_segment(mg_lib *lib, u8 *seg, size_t size)
 {
     if (mg_patch_lib_watched(lib)) {
@@ -1820,6 +1893,9 @@ void mg_patch_segment(mg_lib *lib, u8 *seg, size_t size)
         mark_packed(lib, seg, size))
         return;
     patch_plt(lib, seg, size);
+#if defined(MEGLER_WP81)
+    patch_arm_code(lib, seg, size);
+#endif
     patch_tp_reads(lib, seg, size);
     patch_svc(lib, seg, size);
 #if defined(__QNXNTO__)

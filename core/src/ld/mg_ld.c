@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 
+#include "../arm/mg_a2t.h"
 #include "../arm/mg_shadow.h"
 #include "../bionic/mg_bionic.h"
 #include "../bionic/mg_fd.h"
@@ -1300,6 +1301,22 @@ static size_t island_estimate(const lib_source *src, const ElfW(Phdr) *ph, int p
             free(d);
         }
     }
+#if MG_ARCH_ARM32 && defined(MEGLER_WP81)
+    /* The pieces of the ARM functions rewritten in Thumb (arm/mg_a2t.c): a floor for the few most have, more by a look. */
+    need += 65536;
+    for (i = 0; i < phnum; i++) {
+        size_t off, len;
+        u8 *buf;
+        if (ph[i].p_type != PT_LOAD || !(ph[i].p_flags & PF_X) || ph[i].p_offset > size || ph[i].p_filesz > size - ph[i].p_offset) continue;
+        buf = (u8 *)mg_alloc(65536);
+        for (off = 0; off < ph[i].p_filesz; off += len) {
+            len = ph[i].p_filesz - off < 65536 ? (size_t)(ph[i].p_filesz - off) : 65536;
+            if (!src_read(src, ph[i].p_offset + off, buf, len)) break;
+            need += mg_a2t_room(buf, len);
+        }
+        free(buf);
+    }
+#endif
     return MG_ALIGN_UP(need, 65536);
 }
 

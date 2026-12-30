@@ -5,6 +5,7 @@
 #include "shell/Files.h"
 #include "shell/Platform.h"
 #include "shell/ShellLog.h"
+#include "shell/Strings.h"
 #include "shell/Text.h"
 
 namespace megler::app {

@@ -35,6 +35,7 @@ constexpr float kWidth = 360; // the width of the layout, as a phone of this siz
 constexpr float kSlop = 8;    // how far a finger may move and still tap
 
 struct Device {
+    com_ptr<ID3D11DeviceContext> d3d;
     com_ptr<ID2D1Factory1> factory;
     com_ptr<ID2D1DeviceContext> ctx;
     com_ptr<ID2D1Bitmap1> target;
@@ -1154,6 +1155,7 @@ void makeDevice(WC::CoreWindow const& window) {
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_9_3};
     D3D_FEATURE_LEVEL level{};
     check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 3, D3D11_SDK_VERSION, d3d.put(), &level, nullptr));
+    d3d->GetImmediateContext(dev.d3d.put());
     auto dxgi = d3d.as<IDXGIDevice>();
     D2D1_FACTORY_OPTIONS options{};
     check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &options, dev.factory.put_void()));
@@ -1301,16 +1303,16 @@ void run(std::function<ElementPtr()> root, std::function<bool()> back, std::func
         const auto p = e.CurrentPoint().Position();
         return winrt::Windows::Foundation::Point{p.X * dev.touch, p.Y * dev.touch};
     };
-    window.PointerPressed([=](auto&&, WC::PointerEventArgs const& e) { const auto p = place(e); pressed(p.X, p.Y); });
-    window.PointerMoved([=](auto&&, WC::PointerEventArgs const& e) { const auto p = place(e); moved(p.X, p.Y); });
-    window.PointerReleased([=](auto&&, WC::PointerEventArgs const& e) { const auto p = place(e); moved(p.X, p.Y); released(true); });
-    window.PointerCaptureLost([=](auto&&, auto&&) { released(false); });
-    window.CharacterReceived([](auto&&, WC::CharacterReceivedEventArgs const& e) {
+    const auto e1 = window.PointerPressed([=](auto&&, WC::PointerEventArgs const& e) { const auto p = place(e); pressed(p.X, p.Y); });
+    const auto e2 = window.PointerMoved([=](auto&&, WC::PointerEventArgs const& e) { const auto p = place(e); moved(p.X, p.Y); });
+    const auto e3 = window.PointerReleased([=](auto&&, WC::PointerEventArgs const& e) { const auto p = place(e); moved(p.X, p.Y); released(true); });
+    const auto e4 = window.PointerCaptureLost([=](auto&&, auto&&) { released(false); });
+    const auto e5 = window.CharacterReceived([](auto&&, WC::CharacterReceivedEventArgs const& e) {
         if (auto in = std::dynamic_pointer_cast<Input0>(focus.lock())) in->type(wchar_t(e.KeyCode()));
     });
     window.Closed([](auto&&, auto&&) { running = false; });
-    window.VisibilityChanged([](auto&&, auto&&) { changed(false); });
-    window.Dispatcher().AcceleratorKeyActivated([back](auto&&, WC::AcceleratorKeyEventArgs const& e) {
+    const auto e6 = window.VisibilityChanged([](auto&&, auto&&) { changed(false); });
+    const auto e7 = window.Dispatcher().AcceleratorKeyActivated([back](auto&&, WC::AcceleratorKeyEventArgs const& e) {
         if (e.VirtualKey() == winrt::Windows::System::VirtualKey::GoBack && e.EventType() == WC::CoreAcceleratorKeyEventType::KeyDown && back) e.Handled(back());
     });
     auto last = now();
@@ -1333,6 +1335,16 @@ void run(std::function<ElementPtr()> root, std::function<bool()> back, std::func
             Sleep(8);
         }
     }
+    window.PointerPressed(e1), window.PointerMoved(e2), window.PointerReleased(e3), window.PointerCaptureLost(e4);
+    window.CharacterReceived(e5), window.VisibilityChanged(e6), window.Dispatcher().AcceleratorKeyActivated(e7);
+    rootElement.reset();
+    // (A window has one swap chain: this one is gone only once nothing holds its buffer and the device has let go of it.)
+    dev.ctx->SetTarget(nullptr);
+    dev.target = nullptr, dev.brush = nullptr, dev.ctx = nullptr, dev.chain = nullptr;
+    dev.d3d->ClearState();
+    dev.d3d->Flush();
 }
+
+void stop() { running = false; }
 
 } // namespace mx

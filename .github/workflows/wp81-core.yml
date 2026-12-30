@@ -2,7 +2,7 @@ name: WP8.1 core
 on:
   push:
     branches: [wp81]
-    paths: ['app/Wp81Core/**', 'core/**', 'app/Megler/player/**', '.github/workflows/wp81-core.yml']
+    paths: ['app/Wp81Core/**', 'core/**', 'app/Megler/player/**', 'app/Wp81Xaml/**', 'app/Wp81Ui/**', '.github/workflows/wp81-core.yml']
 permissions:
   contents: read
 jobs:
@@ -27,7 +27,7 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-        with: { sparse-checkout: "core\ntools\napp/Wp81Core\napp/Megler/player" }
+        with: { sparse-checkout: "core\ntools\napp" }
       - name: Core
         shell: bash
         run: bash app/Wp81Core/build.sh

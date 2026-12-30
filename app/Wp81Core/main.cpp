@@ -35,6 +35,8 @@ using namespace winrt;
 using namespace winrt::Windows::ApplicationModel::Core;
 using namespace winrt::Windows::UI::Core;
 
+std::string wp81Library(); // Library.cpp
+
 namespace {
 
 std::wstring gLogPath;
@@ -225,34 +227,10 @@ void runApp(std::string const& apk, std::string const& package) {
     }
 }
 
-/// Which of the phone's own folders an app may look into for APKs: said in the log, of the files only how many and the APKs.
-void findApks() {
-    for (const wchar_t* folder : {L"C:\\Data\\Users\\Public\\Downloads", L"C:\\Data\\Users\\Public\\Documents", L"C:\\Data\\Users\\Public",
-                                  L"D:"}) {
-        WIN32_FIND_DATAW found;
-        const std::wstring all = std::wstring(folder) + L"\\*";
-        HANDLE h = FindFirstFileExW(all.c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, 0);
-        const DWORD error = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
-        int n = 0;
-        std::string apks;
-        if (!error) {
-            do {
-                const std::wstring name = found.cFileName;
-                n++;
-                if (name.size() > 4 && !_wcsicmp(name.c_str() + name.size() - 4, L".apk")) {
-                    HANDLE f = CreateFile2((std::wstring(folder) + L"\\" + name).c_str(), GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, nullptr);
-                    apks += " " + to_string(name) + (f == INVALID_HANDLE_VALUE ? " (not readable: " + std::to_string(GetLastError()) + ")" : " (readable)");
-                    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
-                }
-            } while (FindNextFileW(h, &found));
-            FindClose(h);
-        }
-        put(("folder " + to_string(folder) + ": error " + std::to_string(error) + ", " + std::to_string(n) + " entries; APKs:" + apks).c_str());
-    }
-}
+bool gLibrary = false; // neither app.txt nor groups.txt: the library is shown, and work() is what goes before it
+std::string gPackage;
 
 void work() {
-    init_apartment(apartment_type::multi_threaded);
     static std::string data, package;
     try {
         data = to_string(Windows::Storage::ApplicationData::Current().LocalFolder().Path());
@@ -263,9 +241,9 @@ void work() {
     gLogPath = std::wstring(to_hstring(data)) + L"\\core.log";
     DeleteFileW(gLogPath.c_str());
     put(("started; package " + package).c_str());
-    findApks();
     const std::string app = groups(package, "\\app.txt");
     std::string only = groups(package);
+    gPackage = package;
     if (!only.empty()) _putenv(("MG_TESTS_ONLY=" + only).c_str());
     _putenv("MG_TESTS_TIMES=1");
     megler_config config = {};
@@ -276,6 +254,7 @@ void work() {
     char line[128];
     sprintf_s(line, "megler_init: %s, version %s", runs ? "guest code can run" : "guest code CANNOT run", megler_version());
     put(line);
+    if (gLibrary) return;
     if (!app.empty()) return runApp(package + "\\" + app, package);
     if (("," + only + ",").find(",probe,") != std::string::npos) megler_probe(&onTest, nullptr);
     std::thread([] {
@@ -322,7 +301,21 @@ struct View : implements<View, IFrameworkViewSource, IFrameworkView> {
         } catch (hresult_error const&) {
         }
         gWidth = int(window.Bounds().Width * gScale + 0.5f), gHeight = int(window.Bounds().Height * gScale + 0.5f);
-        std::thread(work).detach();
+        const std::string package = to_string(Windows::ApplicationModel::Package::Current().InstalledLocation().Path());
+        gLibrary = groups(package, "\\app.txt").empty() && groups(package).empty();
+        if (gLibrary) {
+            work();
+            const std::string apk = wp81Library();
+            if (apk.empty()) return CoreApplication::Exit();
+            // (The core runs one app in a process's life: Megler goes when the app does.)
+            std::thread([apk] {
+                init_apartment(apartment_type::multi_threaded);
+                runApp(apk, gPackage);
+                CoreApplication::Exit();
+            }).detach();
+        } else {
+            std::thread([] { init_apartment(apartment_type::multi_threaded); work(); }).detach();
+        }
         window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
     }
     void Uninitialize() {}

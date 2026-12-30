@@ -48,6 +48,12 @@ done < <(find "$ROOT/core/src" -name '*.c' -printf '%h\n' | sort -u)
 mapfile -t S < <(find "$ROOT/core/tests" -maxdepth 1 -name '*.c' ! -name mg_tests_main.c | sort); compile tests "${CORE[@]}" -- "${S[@]}"
 compile app /EHsc /std:c++20 /permissive- /Zc:__cplusplus /bigobj "/I$(w "$ROOT/app/Megler")" "/I$(w "$ROOT/core/include")" -- "$HERE/main.cpp" "$ROOT/app/Megler/player/GfxHost.cpp"
 compile wp81 /TC /W3 -- "$HERE/wp81.c"
+# The interface: the shell's own files over app/Wp81Xaml (they are built as desktop code, as app/Wp81Ui is).
+mkdir -p "$OUT/gen"; python "$(w "$ROOT/tools/strings-gen.py")" "$(w "$OUT/gen/TextData.h")"
+UI="$ROOT/app"
+compile ui /EHsc /std:c++20 /permissive- /Zc:__cplusplus /bigobj /UWINAPI_FAMILY /D_ARM_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1 \
+  "/I$(w "$UI/Wp81Ui")" "/I$(w "$UI/Wp81Xaml")" "/I$(w "$UI/Megler")" "/I$(w "$OUT/gen")" "/I$(w "$ROOT/core/include")" -- \
+  "$HERE/Library.cpp" "$UI/Wp81Ui/ShellParts.cpp" "$UI/Wp81Xaml/MiniXaml.cpp" "$UI/Megler/ui/Theme.cpp" "$UI/Megler/shell/Strings.cpp" "$UI/Megler/shell/Text.cpp"
 echo "compiled $(find "$OUT/obj" -name '*.obj' | wc -l) objects"
 
 LIBS=()
@@ -59,4 +65,4 @@ find "$OUT/obj" -name '*.obj' | sort | while read -r o; do printf '"%s"\n' "$(w 
 "$LINK" /nologo "@$(w "$OUT/objects.rsp")" "/OUT:$(w "$OUT/stage/Wp81Core.exe")" "/MAP:$(w "$OUT/Wp81Core.map")" /OPT:REF /OPT:ICF /INCREMENTAL:NO \
   /APPCONTAINER /SUBSYSTEM:WINDOWS /MACHINE:ARM /DYNAMICBASE /NXCOMPAT /MANIFEST:NO /STACK:0x80000 "/LIBPATH:$(w "$OUT/lib")" "${LIBS[@]}" uuid.lib dxguid.lib windowscodecs.lib "${NO[@]}" > "$OUT/link.txt" 2>&1 || {
     grep -oE 'unresolved external symbol [^ ]+' "$OUT/link.txt" | sort | uniq -c; grep -vE 'LNK2019|LNK2001' "$OUT/link.txt" | head -20; exit 1; }
-cp "$HERE/WMAppManifest.xml" "$HERE/groups.txt" "$OUT/stage/"; cp -r "$HERE/Assets" "$OUT/stage/"
+cp "$HERE/WMAppManifest.xml" "$HERE/groups.txt" "$OUT/stage/"; cp -r "$HERE/Assets" "$OUT/stage/"; cp -r "$UI/Wp81Ui/fonts" "$OUT/stage/"

@@ -293,6 +293,8 @@ struct Timer0 : Node {
 
 /// Runs the app: `root` builds the content once the window is there, `back` is hardware Back (false: Windows' own, the app goes).
 void run(std::function<ElementPtr()> root, std::function<bool()> back, std::function<void(const std::string&)> log);
+/// Ends run(), which then lets go of the window -- its events and its swap chain -- for something else to draw on it.
+void stop();
 /// The parsers of the few pieces of markup Megler's code holds.
 Ptr readMarkup(std::wstring const& xaml);
 std::shared_ptr<Dictionary0> applicationResources();

@@ -1,0 +1,12 @@
+; Names exported by oleaut32.dll of Windows Phone 8.1 (8.10.14219)
+LIBRARY oleaut32.dll
+EXPORTS
+    SysAllocString
+    SysAllocStringByteLen
+    SysAllocStringLen
+    SysFreeString
+    SysReAllocString
+    SysReAllocStringLen
+    SysStringByteLen
+    SysStringLen
+    SystemTimeToVariantTime

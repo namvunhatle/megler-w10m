@@ -1,0 +1,6 @@
+; Names exported by PhoneAppModelHost.dll of Windows Phone 8.1 (8.10.14219)
+LIBRARY PhoneAppModelHost.dll
+EXPORTS
+    CaptureUiThreadContext
+    LaunchEmergencyDialer
+    LoadPackagedLibrary

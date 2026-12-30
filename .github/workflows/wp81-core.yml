@@ -1,0 +1,36 @@
+name: WP8.1 core
+on:
+  push:
+    branches: [wp81]
+    paths: ['app/Wp81Core/**', 'core/**', '.github/workflows/wp81-core.yml']
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "core\ntools" }
+      - name: Android test libraries
+        shell: bash
+        run: |
+          bash tools/build-dvm-fixtures.sh
+          bash tools/build-guest.sh armeabi-v7a
+      - uses: actions/upload-artifact@v4
+        with: { name: guest, path: build/guest/armeabi-v7a }
+  core:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "core\ntools\napp/Wp81Core" }
+      - name: Core
+        shell: bash
+        run: bash app/Wp81Core/build.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: stage, path: build/wp81/stage }
+      - uses: actions/upload-artifact@v4
+        with: { name: map, path: build/wp81/Wp81Core.map }

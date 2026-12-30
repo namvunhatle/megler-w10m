@@ -1,0 +1,18 @@
+; Names exported by dxgi.dll of Windows Phone 8.1 (8.10.14219)
+LIBRARY dxgi.dll
+EXPORTS
+    ApplyCompatResolutionQuirking
+    CompatString
+    CompatValue
+    CreateDXGIFactory
+    CreateDXGIFactory1
+    CreateDXGIFactory2
+    DXGID3D10CreateDevice
+    DXGID3D10CreateLayeredDevice
+    DXGID3D10GetLayeredDeviceSize
+    DXGID3D10RegisterLayers
+    DXGIDumpJournal
+    DXGIGetDebugInterface1
+    DXGIReportAdapterConfiguration
+    DXGIRevertToSxS
+    SetAppCompatStringPointer

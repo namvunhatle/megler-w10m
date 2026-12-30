@@ -1,6 +1,7 @@
 // Megler's core on Windows Phone 8.1, without the shell: runs the core's own tests (megler_selftest) and keeps what they
 // say in the app's local folder, to be read back over the cable. groups.txt in the package names the groups to run
-// (MG_TESTS_ONLY, core/tests/mg_tests.c); none named, all of them.
+// (MG_TESTS_ONLY, core/tests/mg_tests.c); none named, all of them. "probe" among them runs megler_probe first.
+// Where nothing is said for 20 seconds, what every thread is at is said once (megler_say_stacks).
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
@@ -27,9 +28,11 @@ using namespace winrt::Windows::UI::Core;
 namespace {
 
 HANDLE gLog = INVALID_HANDLE_VALUE;
+volatile ULONGLONG gSaid;
 SRWLOCK gLogLock = SRWLOCK_INIT;
 
 void put(const char* text) {
+    gSaid = GetTickCount64();
     AcquireSRWLockExclusive(&gLogLock);
     if (gLog != INVALID_HANDLE_VALUE) {
         std::string line = std::string(text) + "\n";
@@ -79,6 +82,12 @@ void work() {
     char line[128];
     sprintf_s(line, "megler_init: %s, version %s", runs ? "guest code can run" : "guest code CANNOT run", megler_version());
     put(line);
+    if (("," + only + ",").find(",probe,") != std::string::npos) megler_probe(&onTest, nullptr);
+    std::thread([] {
+        while (GetTickCount64() - gSaid < 20000) Sleep(1000);
+        put("QUIET for 20 s: the threads");
+        megler_say_stacks();
+    }).detach();
     int failed = megler_selftest(&onTest, nullptr);
     sprintf_s(line, "SELFTEST ENDED: %d failed", failed);
     put(line);

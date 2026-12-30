@@ -1,0 +1,4 @@
+; Names exported by dwrite.dll of Windows Phone 8.1 (8.10.14219)
+LIBRARY dwrite.dll
+EXPORTS
+    DWriteCreateFactory

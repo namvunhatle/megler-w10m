@@ -2,7 +2,7 @@ name: WP8.1 core
 on:
   push:
     branches: [wp81]
-    paths: ['app/Wp81Core/**', 'core/**', '.github/workflows/wp81-core.yml']
+    paths: ['app/Wp81Core/**', 'core/**', 'app/Megler/player/**', '.github/workflows/wp81-core.yml']
 permissions:
   contents: read
 jobs:

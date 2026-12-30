@@ -1441,6 +1441,49 @@ struct Surface {
     Ref<ID2D1RenderTarget> rt;
     Ref<ID2D1SolidColorBrush> brush, second;
     Ref<IWICBitmap> mirror; // when canvases are copied in and out: what Direct2D draws into
+#if MEGLER_WP81
+    // Windows Phone 8.1 has no software rasterizer (no WARP: CreateWicBitmapRenderTarget says D2DERR_NO_HARDWARE_DEVICE), so a
+    // surface in memory is drawn on the graphics processor there too: by a context of its own on a bitmap of its size, which
+    // the memory is uploaded to before a drawing and read back from after it.
+    Ref<ID2D1DeviceContext> aside; // rt, while it is such a one
+    Ref<ID2D1Bitmap1> asideTarget, asideRead;
+    const GpuDevice* asideDev = nullptr;
+
+    bool makeAside() {
+        if (rt && rt.get() == static_cast<ID2D1RenderTarget*>(aside.get()) && gpuCurrent(asideDev)) return true;
+        rt.reset();
+        brush.reset();
+        second.reset();
+        aside.reset();
+        if (!px || w <= 0 || h <= 0) return false;
+        const GpuDevice* d = gpuDev();
+        if (!gpuCurrent(d)) return false;
+        asideTarget = gpuBitmap(d, w, h, D2D1_BITMAP_OPTIONS_TARGET);
+        asideRead = gpuBitmap(d, w, h, D2D1_BITMAP_OPTIONS(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW));
+        if (!asideTarget || !asideRead) return false;
+        HRESULT hr = d->d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, aside.put());
+        if (SUCCEEDED(hr)) hr = aside->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), brush.put());
+        if (SUCCEEDED(hr)) hr = aside->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), second.put());
+        if (FAILED(hr)) {
+            gpuFailed("a context for a surface in memory", hr, d);
+            aside.reset();
+            return false;
+        }
+        aside->SetTarget(asideTarget.get());
+        rt = Ref<ID2D1RenderTarget>(aside);
+        asideDev = d;
+        return true;
+    }
+
+    HRESULT readAside() {
+        HRESULT hr = asideRead->CopyFromBitmap(nullptr, asideTarget.get(), nullptr);
+        D2D1_MAPPED_RECT mapped = {};
+        if (SUCCEEDED(hr)) hr = asideRead->Map(D2D1_MAP_OPTIONS_READ, &mapped);
+        if (FAILED(hr)) return hr;
+        for (int y = 0; y < h; y++) memcpy(px + size_t(y) * size_t(stride), mapped.bits + size_t(y) * mapped.pitch, size_t(w) * 4);
+        return asideRead->Unmap();
+    }
+#endif
     bool drawing = false;   // between BeginDraw and EndDraw
     int pushed = 0;         // on the render target now: 0 nothing, 1 a rectangle clip, 2 that and a layer with a mask
     uint64_t pushedSerial = 0;
@@ -1763,6 +1806,9 @@ struct Surface {
     bool make() {
         State& s = G();
         if (gc) return gpu && rt && gpuCurrent(gc->dev);
+#if MEGLER_WP81
+        return makeAside();
+#endif
         if (rt) return true;
         if (!px || w <= 0 || h <= 0) return false;
         const uint64_t from = ticksNow();
@@ -1832,6 +1878,12 @@ struct Surface {
         if (drawing) return true;
         if (!make()) return false;
         if (mirror) copyMirror(true);
+#if MEGLER_WP81
+        if (const HRESULT up = asideTarget->CopyFromMemory(nullptr, px, UINT32(stride)); FAILED(up)) {
+            gpuFailed("ID2D1Bitmap::CopyFromMemory (a surface in memory)", up, asideDev);
+            return false;
+        }
+#endif
         rt->BeginDraw();
         G().sessionPixels += uint64_t(w) * uint64_t(h);
         drawing = true;
@@ -1860,7 +1912,12 @@ struct Surface {
         if (!drawing) return;
         popClip();
         const uint64_t from = ticksNow();
+#if MEGLER_WP81
+        HRESULT hr = rt->EndDraw();
+        if (SUCCEEDED(hr)) hr = readAside();
+#else
         const HRESULT hr = rt->EndDraw();
+#endif
         G().endTicks += ticksNow() - from;
         drawing = false;
         if (mirror && SUCCEEDED(hr)) copyMirror(false);
@@ -9621,9 +9678,16 @@ bool start() {
             if (FAILED(s.dwrite->GetSystemFontCollection(s.systemFonts.put(), FALSE))) s.systemFonts.reset();
             wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"";
             s.locale = GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH) > 0 && locale[0] ? locale : L"en-us";
+#if MEGLER_WP81
+            // (The graphics processor first: surfaces in memory are drawn there as well, Surface::makeAside.)
+            const bool gpuThere = startGpu();
+            s.copying = !gpuThere;
+            bool draws = gpuThere && drawsIntoMemory();
+#else
             // The memory itself first; a bitmap of WIC's own, copied in and out, when Direct2D refuses that (or a test asks).
             s.copying = s.copyingAsked;
             bool draws = drawsIntoMemory();
+#endif
             if (!draws && !s.copying) {
                 s.copying = true;
                 draws = drawsIntoMemory();
@@ -9642,7 +9706,11 @@ bool start() {
                 } else {
                     char name[96] = "";
                     WideCharToMultiByte(CP_UTF8, 0, s.defaultFace->family.c_str(), -1, name, sizeof(name), nullptr, nullptr);
+#if MEGLER_WP81
+                    const bool gpu = gpuThere;
+#else
                     const bool gpu = startGpu();
+#endif
                     const std::string where = gpu ? "on the graphics processor (" + gpuDev()->name + "), read back into the app's bitmaps at each flush"
                                               : s.copying ? "into WIC bitmaps that are copied from and to the app's memory"
                                                           : "straight into the app's bitmaps";

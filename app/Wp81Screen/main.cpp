@@ -69,6 +69,8 @@ void openLog() {
         std::string early;
         early.swap(gEarly);
         if (!early.empty()) say("%s(the log opens)", early.c_str());
+        auto id = Windows::ApplicationModel::Package::Current().Id();
+        say("package %ls, full name %ls", id.Name().c_str(), id.FullName().c_str());
     } catch (hresult_error const& e) {
         say("no local folder yet: 0x%08x", unsigned(e.code().value));
     }

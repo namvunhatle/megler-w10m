@@ -1,0 +1,285 @@
+// What Windows Phone 8.1 lets a native XAP show, in two ways named by mode.txt in the package:
+//   gles  OpenGL ES 2 through ANGLE's libEGL.dll and libGLESv2.dll (put into the package beside it) on the app's CoreWindow
+//   xaml  Windows.UI.Xaml, which Megler's own screens are made of
+// Each step is said in screen.log in the app's local folder.
+#include <windows.h>
+#include <d3d11.h>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <winrt/base.h>
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Activation.h>
+#include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.UI.h>
+#include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Input.h>
+#include <winrt/Windows.UI.Xaml.h>
+#include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Windows.UI.Xaml.Interop.h>
+#include <winrt/Windows.UI.Xaml.Markup.h>
+#include <winrt/Windows.UI.Xaml.Media.h>
+
+extern "C" __declspec(dllimport) HMODULE WINAPI LoadPackagedLibrary(LPCWSTR, DWORD);
+
+using namespace winrt;
+using namespace winrt::Windows::ApplicationModel::Core;
+using namespace winrt::Windows::UI::Core;
+namespace WX = winrt::Windows::UI::Xaml;
+
+namespace {
+
+std::wstring gLog;
+
+void say(const char* format, ...) {
+    char line[600];
+    va_list ap;
+    va_start(ap, format);
+    int n = vsnprintf(line, sizeof(line) - 2, format, ap);
+    va_end(ap);
+    if (n < 0 || n > int(sizeof(line)) - 2) n = int(strlen(line));
+    line[n++] = '\n';
+    for (int i = 0; i < 100 && !gLog.empty(); i++) {
+        HANDLE f = CreateFile2(gLog.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, OPEN_ALWAYS, nullptr);
+        if (f == INVALID_HANDLE_VALUE) {
+            Sleep(5);
+            continue;
+        }
+        DWORD wrote = 0;
+        WriteFile(f, line, DWORD(n), &wrote, nullptr);
+        CloseHandle(f);
+        return;
+    }
+}
+
+void* symbol(HMODULE lib, const char* name) {
+    void* p = reinterpret_cast<void*>(GetProcAddress(lib, name));
+    if (!p) say("no %s", name);
+    return p;
+}
+#define SYM(lib, result, name, ...) auto name = reinterpret_cast<result(__stdcall*)(__VA_ARGS__)>(symbol(lib, #name))
+
+void deviceLevel() {
+    ID3D11Device* device = nullptr;
+    D3D_FEATURE_LEVEL got = {};
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, &got, nullptr);
+    say("Direct3D 11 device: 0x%08lx, feature level 0x%x", hr, unsigned(got));
+    if (device) device->Release();
+}
+
+struct GlesView : implements<GlesView, IFrameworkViewSource, IFrameworkView> {
+    bool closed = false;
+    int touches = 0;
+    IFrameworkView CreateView() { return *this; }
+    void Initialize(CoreApplicationView const& view) {
+        view.Activated([](auto&&, auto&&) { CoreWindow::GetForCurrentThread().Activate(); });
+    }
+    void SetWindow(CoreWindow const& window) {
+        window.Closed([this](auto&&, auto&&) { closed = true; });
+        window.PointerPressed([this](auto&&, PointerEventArgs const& e) {
+            auto p = e.CurrentPoint().Position();
+            say("touch %d at %.0f, %.0f", ++touches, p.X, p.Y);
+        });
+    }
+    void Load(hstring const&) {}
+    void Uninitialize() {}
+    void Run() {
+        CoreWindow window = CoreWindow::GetForCurrentThread();
+        window.Activate();
+        deviceLevel();
+        if (!draw(window)) say("NOT DRAWN");
+        while (!closed) window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessOneAndAllPending);
+    }
+    bool draw(CoreWindow const& window) {
+        SetLastError(0);
+        HMODULE gl = LoadPackagedLibrary(L"libGLESv2.dll", 0);
+        say("libGLESv2.dll: %p (error %lu)", gl, GetLastError());
+        HMODULE egl = gl ? LoadPackagedLibrary(L"libEGL.dll", 0) : nullptr;
+        say("libEGL.dll: %p (error %lu)", egl, GetLastError());
+        if (!egl) return false;
+        SYM(egl, void*, eglGetProcAddress, const char*);
+        SYM(egl, unsigned, eglInitialize, void*, int*, int*);
+        SYM(egl, unsigned, eglChooseConfig, void*, const int*, void**, int, int*);
+        SYM(egl, void*, eglCreateContext, void*, void*, void*, const int*);
+        SYM(egl, void*, eglCreateWindowSurface, void*, void*, void*, const int*);
+        SYM(egl, unsigned, eglMakeCurrent, void*, void*, void*, void*);
+        SYM(egl, unsigned, eglQuerySurface, void*, void*, int, int*);
+        SYM(egl, unsigned, eglSwapBuffers, void*, void*);
+        SYM(egl, int, eglGetError);
+        auto platform = reinterpret_cast<void*(__stdcall*)(unsigned, void*, const int*)>(eglGetProcAddress("eglGetPlatformDisplayEXT"));
+        if (!platform) return say("no eglGetPlatformDisplayEXT"), false;
+        // ANGLE's platform, its type Direct3D 11, trimmed when suspended; then the same held to feature level 9_3; then WARP.
+        const int full[] = {0x3203, 0x3208, 0x320F, 1, 0x3038};
+        const int nine[] = {0x3203, 0x3208, 0x3204, 9, 0x3205, 3, 0x320F, 1, 0x3038};
+        const int warp[] = {0x3203, 0x3208, 0x3209, 0x320B, 0x320F, 1, 0x3038};
+        const int* tries[] = {full, nine, warp};
+        void *display = nullptr, *config = nullptr;
+        int major = 0, minor = 0, count = 0;
+        for (int i = 0; i < 3; i++) {
+            void* d = platform(0x3202, nullptr, tries[i]);
+            bool ok = d && eglInitialize(d, &major, &minor);
+            say("display %d: %s, EGL %d.%d, error 0x%x", i, ok ? "ok" : "refused", major, minor, eglGetError());
+            if (ok) {
+                display = d;
+                break;
+            }
+        }
+        if (!display) return false;
+        const int wanted[] = {0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3025, 24, 0x3040, 4, 0x3038};
+        if (!eglChooseConfig(display, wanted, &config, 1, &count) || !count) return say("no config, error 0x%x", eglGetError()), false;
+        void *context = nullptr, *surface = nullptr;
+        for (int version = 3; version >= 2 && !context; version--) {
+            const int attributes[] = {0x3098, version, 0x3038};
+            context = eglCreateContext(display, config, nullptr, attributes);
+            say("OpenGL ES %d context: %p, error 0x%x", version, context, eglGetError());
+        }
+        surface = eglCreateWindowSurface(display, config, get_unknown(window), nullptr);
+        say("window surface: %p, error 0x%x", surface, eglGetError());
+        if (!context || !surface || !eglMakeCurrent(display, surface, surface, context)) return say("not current, error 0x%x", eglGetError()), false;
+        SYM(gl, const char*, glGetString, unsigned);
+        SYM(gl, unsigned, glCreateShader, unsigned);
+        SYM(gl, void, glShaderSource, unsigned, int, const char* const*, const int*);
+        SYM(gl, void, glCompileShader, unsigned);
+        SYM(gl, void, glGetShaderiv, unsigned, unsigned, int*);
+        SYM(gl, void, glGetShaderInfoLog, unsigned, int, int*, char*);
+        SYM(gl, unsigned, glCreateProgram);
+        SYM(gl, void, glAttachShader, unsigned, unsigned);
+        SYM(gl, void, glBindAttribLocation, unsigned, unsigned, const char*);
+        SYM(gl, void, glLinkProgram, unsigned);
+        SYM(gl, void, glGetProgramiv, unsigned, unsigned, int*);
+        SYM(gl, void, glUseProgram, unsigned);
+        SYM(gl, int, glGetUniformLocation, unsigned, const char*);
+        SYM(gl, void, glUniform1f, int, float);
+        SYM(gl, void, glEnableVertexAttribArray, unsigned);
+        SYM(gl, void, glVertexAttribPointer, unsigned, int, unsigned, unsigned char, int, const void*);
+        SYM(gl, void, glViewport, int, int, int, int);
+        SYM(gl, void, glClearColor, float, float, float, float);
+        SYM(gl, void, glClear, unsigned);
+        SYM(gl, void, glDrawArrays, unsigned, int, int);
+        SYM(gl, void, glReadPixels, int, int, int, int, unsigned, unsigned, void*);
+        SYM(gl, unsigned, glGetError);
+        say("GL_RENDERER %s; GL_VERSION %s", glGetString(0x1F01), glGetString(0x1F02));
+        say("GL_EXTENSIONS %.560s", glGetString(0x1F03));
+        const char* vertex = "attribute vec2 p; attribute vec3 c; varying vec3 v; uniform float a;"
+                             "void main() { v = c; float s = sin(a), k = cos(a); gl_Position = vec4(p.x * k - p.y * s, (p.x * s + p.y * k) * 0.56, 0.0, 1.0); }";
+        const char* pixel = "precision mediump float; varying vec3 v; void main() { gl_FragColor = vec4(v, 1.0); }";
+        unsigned program = glCreateProgram();
+        for (int i = 0; i < 2; i++) {
+            unsigned shader = glCreateShader(i ? 0x8B30 : 0x8B31);
+            int ok = 0;
+            char why[300] = "";
+            glShaderSource(shader, 1, i ? &pixel : &vertex, nullptr);
+            glCompileShader(shader);
+            glGetShaderiv(shader, 0x8B81, &ok);
+            if (!ok) glGetShaderInfoLog(shader, sizeof(why), nullptr, why);
+            say("%s shader: %s %s", i ? "pixel" : "vertex", ok ? "ok" : "REFUSED", why);
+            glAttachShader(program, shader);
+        }
+        glBindAttribLocation(program, 0, "p");
+        glBindAttribLocation(program, 1, "c");
+        glLinkProgram(program);
+        int linked = 0, width = 0, height = 0;
+        glGetProgramiv(program, 0x8B82, &linked);
+        say("program: %s", linked ? "ok" : "NOT LINKED");
+        if (!linked) return false;
+        const float data[] = {0, 0.8f, 1, 0.2f, 0.2f, -0.7f, -0.4f, 0.2f, 1, 0.2f, 0.7f, -0.4f, 0.2f, 0.4f, 1};
+        glUseProgram(program);
+        glEnableVertexAttribArray(0);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(0, 2, 0x1406, 0, 20, data);
+        glVertexAttribPointer(1, 3, 0x1406, 0, 20, data + 2);
+        int angle = glGetUniformLocation(program, "a");
+        ULONGLONG start = GetTickCount64(), last = start;
+        for (unsigned frame = 1, since = 0; !closed; frame++) {
+            window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+            eglQuerySurface(display, surface, 0x3057, &width);
+            eglQuerySurface(display, surface, 0x3056, &height);
+            glViewport(0, 0, width, height);
+            touches & 1 ? glClearColor(0.0f, 0.35f, 0.3f, 1) : glClearColor(0.1f, 0.1f, 0.2f, 1);
+            glClear(0x4000);
+            glUniform1f(angle, float(GetTickCount64() - start) / 1000.0f);
+            glDrawArrays(4, 0, 3);
+            if (frame == 1) {
+                unsigned char middle[4] = {}, corner[4] = {};
+                glReadPixels(width / 2, height / 2, 1, 1, 0x1908, 0x1401, middle);
+                glReadPixels(2, 2, 1, 1, 0x1908, 0x1401, corner);
+                say("first frame %d x %d: middle %d %d %d, corner %d %d %d, GL error 0x%x", width, height, middle[0], middle[1], middle[2], corner[0], corner[1], corner[2], glGetError());
+            }
+            if (!eglSwapBuffers(display, surface)) return say("swap refused, error 0x%x", eglGetError()), false;
+            if (frame == 1) say("FIRST FRAME SHOWN");
+            since++;
+            ULONGLONG now = GetTickCount64();
+            if (now - last >= 5000) {
+                say("%.1f frames a second", double(since) * 1000.0 / double(now - last));
+                last = now;
+                since = 0;
+            }
+        }
+        return true;
+    }
+};
+
+struct App : WX::ApplicationT<App, WX::Markup::IXamlMetadataProvider> {
+    App() { say("Application made"); }
+    void OnLaunched(Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&) {
+        say("OnLaunched");
+        try {
+            WX::Controls::StackPanel panel;
+            panel.Margin({16, 48, 16, 16});
+            WX::Controls::TextBlock text;
+            text.Text(L"XAML runs in a native XAP on Windows Phone 8.1");
+            text.TextWrapping(WX::TextWrapping::Wrap);
+            text.FontSize(28);
+            WX::Controls::Button button;
+            button.Content(box_value(L"Touch me"));
+            button.Click([text](auto&&, auto&&) {
+                static int n;
+                say("button %d", ++n);
+                text.Text(L"Touched " + to_hstring(n));
+            });
+            WX::Controls::SwapChainPanel swap;
+            say("SwapChainPanel made");
+            panel.Children().Append(text);
+            panel.Children().Append(button);
+            WX::Window::Current().Content(panel);
+            WX::Window::Current().Activate();
+            say("XAML WINDOW ACTIVATED");
+        } catch (hresult_error const& e) {
+            say("XAML refused: 0x%08x %ls", unsigned(e.code().value), e.message().c_str());
+        }
+    }
+    WX::Markup::IXamlType GetXamlType(WX::Interop::TypeName const&) { return nullptr; }
+    WX::Markup::IXamlType GetXamlType(hstring const&) { return nullptr; }
+    com_array<WX::Markup::XmlnsDefinition> GetXmlnsDefinitions() { return {}; }
+};
+
+} // namespace
+
+int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    init_apartment(apartment_type::multi_threaded);
+    std::string mode;
+    try {
+        gLog = std::wstring(Windows::Storage::ApplicationData::Current().LocalFolder().Path()) + L"\\screen.log";
+        DeleteFileW(gLog.c_str());
+        std::wstring package(Windows::ApplicationModel::Package::Current().InstalledLocation().Path());
+        FILE* f = nullptr;
+        char b[32] = {};
+        if (!_wfopen_s(&f, (package + L"\\mode.txt").c_str(), L"rb") && f) {
+            mode.assign(b, fread(b, 1, 31, f));
+            fclose(f);
+        }
+    } catch (hresult_error const&) {
+    }
+    say("mode %s", mode.c_str());
+    try {
+        if (mode.rfind("xaml", 0) == 0) WX::Application::Start([](auto&&) { make<App>(); });
+        else CoreApplication::Run(make<GlesView>());
+    } catch (hresult_error const& e) {
+        say("ended: 0x%08x %ls", unsigned(e.code().value), e.message().c_str());
+    }
+    return 0;
+}

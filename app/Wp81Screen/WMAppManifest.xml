@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Deployment xmlns="http://schemas.microsoft.com/windowsphone/2012/deployment" AppPlatformVersion="8.0">
+  <DefaultLanguage xmlns="" code="en-US" />
+  <App xmlns="" Title="Megler screen" RuntimeType="Modern Native" Version="0.1.0.0" Description="Megler screen test" HubType="0" ProductID="{5b0f3c1e-6d0a-4d0f-9a53-0d1d7a7c8121}" Genre="apps.normal" IsBeta="false" Author="MeglerWp81" Publisher="MeglerWp81" PublisherID="{5b0f3c1e-6d0a-4d0f-9a53-0d1d7a7c8102}">
+    <IconPath IsRelative="true" IsResource="false">Assets\StoreLogo.png</IconPath>
+    <Capabilities>
+      <Capability Name="ID_CAP_NETWORKING" />
+    </Capabilities>
+    <FunctionalCapabilities>
+      <FunctionalCapability Name="ID_FUNCCAP_EXTEND_MEM" />
+    </FunctionalCapabilities>
+    <Tasks>
+      <DefaultTask Name="_default" ImagePath="Wp81Screen.exe" ImageParams="" />
+    </Tasks>
+    <Tokens>
+      <PrimaryToken TokenID="Wp81ScreenToken" TaskName="_default">
+        <TemplateFlip>
+          <SmallImageURI IsRelative="true" IsResource="false">Assets\Square150x150Logo.png</SmallImageURI>
+          <Count>0</Count>
+          <BackgroundImageURI IsRelative="true" IsResource="false">Assets\Square150x150Logo.png</BackgroundImageURI>
+          <Title>Megler screen</Title>
+        </TemplateFlip>
+      </PrimaryToken>
+    </Tokens>
+    <ScreenResolutions>
+      <ScreenResolution Name="ID_RESOLUTION_WVGA" />
+      <ScreenResolution Name="ID_RESOLUTION_WXGA" />
+      <ScreenResolution Name="ID_RESOLUTION_HD720P" />
+    </ScreenResolutions>
+  </App>
+</Deployment>

@@ -1,0 +1,27 @@
+name: WP8.1 screen
+on:
+  push:
+    branches: [wp81]
+    paths: ['app/Wp81Screen/**', '.github/workflows/wp81-screen.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "app/Wp81Screen\napp/Wp81Core" }
+      - name: Build
+        shell: cmd
+        working-directory: app/Wp81Screen
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsamd64_arm.bat" 10.0.22621.0 || exit /b 1
+          mkdir out\stage
+          for %%d in (..\Wp81Core\lib\*.def) do lib /nologo /machine:arm /def:%%d /out:out\wp_%%~nd.lib || exit /b 1
+          cl /nologo /c /O2 /MT /EHsc /std:c++20 /permissive- /Zc:__cplusplus /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_ARM_WINAPI_PARTITION_DESKTOP_SDK_AVAILABLE=1 /I"%WindowsSdkDir%Include\10.0.22621.0\cppwinrt" /Foout\main.obj main.cpp || exit /b 1
+          link /nologo /OUT:out\stage\Wp81Screen.exe out\main.obj /MACHINE:ARM /SUBSYSTEM:WINDOWS /APPCONTAINER /DYNAMICBASE /NXCOMPAT /MANIFEST:NO /NODEFAULTLIB:kernel32.lib /NODEFAULTLIB:user32.lib /NODEFAULTLIB:ole32.lib /NODEFAULTLIB:oleaut32.lib /NODEFAULTLIB:advapi32.lib /NODEFAULTLIB:uuid.lib /NODEFAULTLIB:runtimeobject.lib /NODEFAULTLIB:windowsapp.lib /NODEFAULTLIB:d3d11.lib /LIBPATH:out wp_kernelbase.lib wp_combase.lib wp_ntdll.lib wp_oleaut32.lib wp_kernel32legacy.lib wp_d3d11.lib wp_phoneappmodelhost.lib || exit /b 1
+          xcopy /e /i /q Assets out\stage\Assets
+          copy WMAppManifest.xml out\stage
+      - uses: actions/upload-artifact@v4
+        with: { name: stage, path: app/Wp81Screen/out/stage }

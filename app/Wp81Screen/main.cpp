@@ -74,6 +74,35 @@ void openLog() {
     }
 }
 
+// Every exception the process meets, first chance, with the module it was met in: the last one said tells why it ended.
+LONG CALLBACK onException(EXCEPTION_POINTERS* e) {
+    static volatile LONG said;
+    if (InterlockedIncrement(&said) > 60) return EXCEPTION_CONTINUE_SEARCH;
+    auto name = [](void* at, char* out) {
+        HMODULE m = nullptr;
+        wchar_t file[MAX_PATH] = L"?";
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(at), &m)) GetModuleFileNameW(m, file, MAX_PATH);
+        const wchar_t* base = wcsrchr(file, L'\\');
+        sprintf_s(out, 120, "%ls+0x%x", base ? base + 1 : file, unsigned(reinterpret_cast<char*>(at) - reinterpret_cast<char*>(m)));
+    };
+    char at[120], from[120];
+    const EXCEPTION_RECORD* x = e->ExceptionRecord;
+    name(x->ExceptionAddress, at);
+    name(reinterpret_cast<void*>(e->ContextRecord->Lr), from);
+    say("exception 0x%08lx at %s, called from %s, with 0x%lx 0x%lx", x->ExceptionCode, at, from,
+        x->NumberParameters > 0 ? ULONG(x->ExceptionInformation[0]) : 0, x->NumberParameters > 1 ? ULONG(x->ExceptionInformation[1]) : 0);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+DWORD WINAPI alive(void*) {
+    for (int i = 1; i <= 8; i++) {
+        Sleep(1000);
+        openLog();
+        say("alive %d s", i);
+    }
+    return 0;
+}
+
 void* symbol(HMODULE lib, const char* name) {
     void* p = reinterpret_cast<void*>(GetProcAddress(lib, name));
     if (!p) say("no %s", name);
@@ -246,7 +275,12 @@ struct App : WX::ApplicationT<App, WX::Markup::IXamlMetadataProvider> {
     App() {
         say("Application made");
         openLog();
+        UnhandledException([](auto&&, WX::UnhandledExceptionEventArgs const& e) {
+            say("unhandled: 0x%08x %ls", unsigned(e.Exception().value), e.Message().c_str());
+        });
     }
+    void OnWindowCreated(WX::WindowCreatedEventArgs const&) { say("OnWindowCreated"); }
+    void OnActivated(Windows::ApplicationModel::Activation::IActivatedEventArgs const& e) { say("OnActivated, kind %d", int(e.Kind())); }
     void OnLaunched(Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&) {
         openLog();
         say("OnLaunched");
@@ -284,6 +318,8 @@ struct App : WX::ApplicationT<App, WX::Markup::IXamlMetadataProvider> {
 
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     init_apartment(apartment_type::multi_threaded);
+    AddVectoredExceptionHandler(1, onException);
+    CloseHandle(CreateThread(nullptr, 0, alive, nullptr, 0, nullptr));
     std::string mode;
     wchar_t exe[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -300,6 +336,7 @@ int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     say("mode %s", mode.c_str());
     try {
         if (mode.rfind("xaml", 0) == 0) WX::Application::Start([](auto&&) { make<App>(); });
+
         else CoreApplication::Run(make<GlesView>());
     } catch (hresult_error const& e) {
         say("ended: 0x%08x %ls", unsigned(e.code().value), e.message().c_str());
